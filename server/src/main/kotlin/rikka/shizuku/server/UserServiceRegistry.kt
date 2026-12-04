@@ -35,7 +35,7 @@ public interface UserServiceHost {
      */
     public fun startCommand(launch: UserServiceLaunch, use32Bit: Boolean): String
 
-    /** A record was made for an app's service; [record] is removed with [UserServiceRegistry.remove]. */
+    /** A record was made for an app's service; [UserServiceRecord.remove] removes it. */
     public fun onRecordCreated(record: UserServiceRecord, packageInfo: PackageInfo)
 
     public fun onRecordRemoved(record: UserServiceRecord)
@@ -49,7 +49,11 @@ internal constructor(
     internal var lifetime: UserServiceLifetime,
     onConnectionsGone: (UserServiceRecord) -> Unit,
     onStartTimeout: (UserServiceRecord) -> Unit,
+    private val removeFromRegistry: (UserServiceRecord) -> Unit,
 ) {
+    /** Removes the record if it is still kept: its service is destroyed, and its clients told. */
+    public fun remove(): Unit = removeFromRegistry(this)
+
     public val token: String = "${UUID.randomUUID()}-${System.currentTimeMillis()}"
 
     internal sealed interface State {
@@ -166,9 +170,8 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         }
     }
 
-    /** Removes [record] if it is still kept: its service is destroyed, and its clients told. */
     @Synchronized
-    public fun remove(record: UserServiceRecord) {
+    private fun remove(record: UserServiceRecord) {
         removeLocked(record)
     }
 
@@ -197,10 +200,17 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
 
     private fun create(options: UserServiceOptions, packageInfo: PackageInfo, callingUid: Int): UserServiceRecord {
         val record =
-            UserServiceRecord(options.id.key, options.versionCode, options.lifetime, ::onConnectionsGone) {
-                LOGGER.w("%s did not start in %d ms", it.key, START_TIMEOUT_MILLIS)
-                remove(it)
-            }
+            UserServiceRecord(
+                options.id.key,
+                options.versionCode,
+                options.lifetime,
+                onConnectionsGone = ::onConnectionsGone,
+                onStartTimeout = {
+                    LOGGER.w("%s did not start in %d ms", it.key, START_TIMEOUT_MILLIS)
+                    remove(it)
+                },
+                removeFromRegistry = ::remove,
+            )
         records[record.key] = record
         host.onRecordCreated(record, packageInfo)
         mainHandler.postDelayed(record.startTimeout, START_TIMEOUT_MILLIS)
