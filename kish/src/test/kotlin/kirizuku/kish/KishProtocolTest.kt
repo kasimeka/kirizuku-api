@@ -29,8 +29,11 @@ class KishProtocolTest {
             ),
             setup.environment,
         )
-        assertEquals(FALLBACK_DIR, setup.dir)
-        assertEquals("kish: $termuxHome is not readable here; starting in $FALLBACK_DIR", setup.notice)
+        assertEquals(WorkingDir.Fallback(termuxHome), setup.dir)
+        assertEquals(
+            "kish: $termuxHome is not readable here; starting in $FALLBACK_DIR",
+            (setup.dir as WorkingDir.Fallback).notice,
+        )
     }
 
     @Test
@@ -46,9 +49,17 @@ class KishProtocolTest {
 
     @Test
     fun aReachableDirectoryIsKeptWithoutNotice() {
-        val setup = shellSetup(emptyList(), "/sdcard", adb)
-        assertEquals("/sdcard", setup.dir)
-        assertNull(setup.notice)
+        assertEquals(WorkingDir.Client("/sdcard"), shellSetup(emptyList(), "/sdcard", adb).dir)
+    }
+
+    @Test
+    fun aClientWithoutPathGetsTheServers() {
+        assertEquals(listOf("LANG=C", "PATH=/system/bin"), shellSetup(listOf("LANG=C"), null, adb).environment)
+    }
+
+    @Test
+    fun anEmptyEnvironmentIsTheServersOwn() {
+        assertNull(shellSetup(emptyList(), null, adb).environment)
     }
 
     @Test

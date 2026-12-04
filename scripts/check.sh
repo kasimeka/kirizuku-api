@@ -55,6 +55,10 @@ for candidate in kish/.cxx/RelWithDebInfo/*/arm64-v8a/compile_commands.json; do
     db=${candidate}
   fi
 done
+if [[ ! -f ${db} ]]; then
+  printf 'No compile database under kish/.cxx: the release build above made none\n'
+  exit 1
+fi
 git ls-files -co --exclude-standard -z 'kish/src/main/cpp/*.cpp' | xargs -0 clang-tidy -p "$(dirname "${db}")" --quiet
 mkdir -p build/cppcheck
 cppcheck --enable=all --check-level=exhaustive --std=c++23 --language=c++ --error-exitcode=1 --inline-suppr --quiet \

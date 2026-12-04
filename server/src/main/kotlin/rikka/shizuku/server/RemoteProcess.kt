@@ -3,10 +3,10 @@ package rikka.shizuku.server
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
-import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import kirizuku.kish.copy
 import moe.shizuku.server.IRemoteProcess
 
 /** A process the server started for a client (newProcess); it is destroyed when [owner], the client, dies. */
@@ -37,7 +37,12 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
 
     override fun getErrorStream(): ParcelFileDescriptor = stderr
 
-    override fun waitFor(): Int = process.waitFor()
+    override fun waitFor(): Int =
+        try {
+            process.waitFor()
+        } catch (e: InterruptedException) {
+            throw IllegalStateException(e)
+        }
 
     override fun exitValue(): Int = process.exitValue()
 
@@ -50,7 +55,11 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
         while (exitCode() == null) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) return false
-            Thread.sleep(minOf(TimeUnit.NANOSECONDS.toMillis(remaining) + 1, POLL_MILLIS))
+            try {
+                Thread.sleep(minOf(TimeUnit.NANOSECONDS.toMillis(remaining) + 1, POLL_MILLIS))
+            } catch (e: InterruptedException) {
+                throw IllegalStateException(e)
+            }
         }
         return true
     }
@@ -69,43 +78,16 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
     }
 }
 
-private const val TRANSFER_BUFFER_BYTES = 8192
-
 /** The read end of a pipe that [source] is copied into. */
 internal fun pipeFrom(source: InputStream): ParcelFileDescriptor {
     val (read, write) = ParcelFileDescriptor.createPipe()
-    transfer(source, ParcelFileDescriptor.AutoCloseOutputStream(write))
+    copy("RemoteProcess output", source, ParcelFileDescriptor.AutoCloseOutputStream(write), onSinkFailed = {})
     return read
 }
 
 /** The write end of a pipe that is copied into [sink]. */
 internal fun pipeTo(sink: OutputStream): ParcelFileDescriptor {
     val (read, write) = ParcelFileDescriptor.createPipe()
-    transfer(ParcelFileDescriptor.AutoCloseInputStream(read), sink)
+    copy("RemoteProcess input", ParcelFileDescriptor.AutoCloseInputStream(read), sink, onSinkFailed = {})
     return write
-}
-
-private fun transfer(source: InputStream, sink: OutputStream) {
-    Thread(
-            {
-                source.use { input ->
-                    sink.use { output ->
-                        try {
-                            val buffer = ByteArray(TRANSFER_BUFFER_BYTES)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                output.flush()
-                            }
-                        } catch (e: IOException) {
-                            Logger("RemoteProcess").d("transfer ended: %s", e.message)
-                        }
-                    }
-                }
-            },
-            "RemoteProcess transfer",
-        )
-        .apply { isDaemon = true }
-        .start()
 }

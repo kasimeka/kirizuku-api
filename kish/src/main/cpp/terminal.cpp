@@ -91,19 +91,24 @@ auto windowSize(JNIEnv* /*env*/, jclass /*type*/, jint fd) -> jlong
     return std::bit_cast<jlong>(window);
 }
 
-void awaitWindowChange(JNIEnv* env, jclass /*type*/)
+void startWatchingWindowChanges(JNIEnv* env, jclass /*type*/)
 {
-    static std::once_flag watching;
-    static bool watched = false;
-    std::call_once(watching, [] { watched = watchWindowChanges(); });
-    if (!watched)
+    if (!watchWindowChanges())
     {
         throwIllegalState(env, "unable to watch the window size", errno);
-        return;
     }
+}
+
+void awaitWindowChange(JNIEnv* env, jclass /*type*/)
+{
     std::array<char, kChangesBatch> changes{};
-    while (read(windowChanges[0], changes.data(), changes.size()) < 0 && errno == EINTR)
+    while (read(windowChanges[0], changes.data(), changes.size()) < 0)
     {
+        if (errno != EINTR)
+        {
+            throwIllegalState(env, "reading window changes", errno);
+            return;
+        }
     }
 }
 
@@ -121,6 +126,7 @@ auto registerTerminalNatives(JNIEnv* env) -> bool
         JNINativeMethod{"makeRaw", "(I)Z", reinterpret_cast<void*>(makeRaw)},
         JNINativeMethod{"restore", "(I)V", reinterpret_cast<void*>(restore)},
         JNINativeMethod{"windowSize", "(I)J", reinterpret_cast<void*>(windowSize)},
+        JNINativeMethod{"watchWindowChanges", "()V", reinterpret_cast<void*>(startWatchingWindowChanges)},
         JNINativeMethod{"awaitWindowChange", "()V", reinterpret_cast<void*>(awaitWindowChange)},
     };
     // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)

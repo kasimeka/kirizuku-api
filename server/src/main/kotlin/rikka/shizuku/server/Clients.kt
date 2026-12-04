@@ -39,11 +39,14 @@ public data class Client(
 
 /** The attached clients, each until its process dies. */
 public class Clients {
-    private val byId = ConcurrentHashMap<ClientId, Client>()
+    /** A client and the link that removes it when its process dies. */
+    private class Entry(val client: Client, val death: IBinder.DeathRecipient)
 
-    public fun find(uid: Int, pid: Int): Client? = byId[ClientId(uid, pid)]
+    private val byId = ConcurrentHashMap<ClientId, Entry>()
 
-    public fun ofUid(uid: Int): List<Client> = byId.values.filter { it.id.uid == uid }
+    public fun find(uid: Int, pid: Int): Client? = byId[ClientId(uid, pid)]?.client
+
+    public fun ofUid(uid: Int): List<Client> = byId.values.map { it.client }.filter { it.id.uid == uid }
 
     /**
      * Attaches a process, or re-attaches one with its new callbacks, keeping what it was allowed; null when the process
@@ -56,23 +59,39 @@ public class Clients {
         application: IShizukuApplication,
         allowed: Boolean,
     ): Client? {
-        val client =
-            byId[id]?.copy(packageName = packageName, api = api, application = application)
-                ?: Client(id, packageName, api, application, allowed)
-        val binder: IBinder = application.asBinder()
+        val binder = application.asBinder()
+        // Removes the entry only while it is still this attach's: a re-attach brings a death link of its own.
+        val death =
+            object : IBinder.DeathRecipient {
+                override fun binderDied() {
+                    byId.computeIfPresent(id) { _, current -> current.takeUnless { it.death === this } }
+                }
+            }
+        var replaced: Entry? = null
+        val entry =
+            checkNotNull(
+                byId.compute(id) { _, existing ->
+                    replaced = existing
+                    val client =
+                        existing?.client?.copy(packageName = packageName, api = api, application = application)
+                            ?: Client(id, packageName, api, application, allowed)
+                    Entry(client, death)
+                }
+            )
+        replaced?.let { it.client.application.asBinder().unlinkToDeath(it.death, 0) }
         try {
-            binder.linkToDeath({ byId.remove(id, byId[id]?.takeIf { it.application === application }) }, 0)
+            binder.linkToDeath(death, 0)
         } catch (e: RemoteException) {
             LOGGER.w(e, "%s (uid %d, pid %d) died while attaching", packageName, id.uid, id.pid)
+            death.binderDied()
             return null
         }
-        byId[id] = client
-        return client
+        return entry.client
     }
 
     /** Sets whether [id] is allowed; false when it is not attached. */
     public fun setAllowed(id: ClientId, allowed: Boolean): Boolean =
-        byId.computeIfPresent(id) { _, client -> client.copy(allowed = allowed) } != null
+        byId.computeIfPresent(id) { _, entry -> Entry(entry.client.copy(allowed = allowed), entry.death) } != null
 
     private companion object {
         val LOGGER = Logger("Clients")

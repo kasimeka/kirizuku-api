@@ -9,6 +9,7 @@ import android.os.SELinux
 import android.os.SystemProperties
 import android.system.Os
 import java.io.File
+import java.io.IOException
 import kirizuku.kish.KishService
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuApplication
@@ -82,8 +83,9 @@ public class ShizukuServer(
     private fun requireClient(): Client {
         val callingUid = Binder.getCallingUid()
         val callingPid = Binder.getCallingPid()
-        return clients.find(callingUid, callingPid)
-            ?: throw denied("call", callingUid, callingPid, "is not an attached client")
+        val client = clients.find(callingUid, callingPid)
+        if (client == null) LOGGER.w("uid %d, pid %d is not an attached client", callingUid, callingPid)
+        return checkNotNull(client) { "Not an attached client" }
     }
 
     private fun callerIsServer() = Binder.getCallingUid() == uid || Binder.getCallingPid() == pid
@@ -122,7 +124,13 @@ public class ShizukuServer(
         enforceCallingPermission("newProcess")
         val callingUid = Binder.getCallingUid()
         LOGGER.d("newProcess: uid=%d, cmd=%s, dir=%s", callingUid, cmd?.contentToString(), dir)
-        val process = Runtime.getRuntime().exec(requireNotNull(cmd) { "no command" }, env, dir?.let(::File))
+        val process =
+            try {
+                Runtime.getRuntime().exec(requireNotNull(cmd) { "no command" }, env, dir?.let(::File))
+            } catch (e: IOException) {
+                // Binder carries only runtime exceptions back to the caller.
+                throw IllegalStateException(e.message, e)
+            }
         val owner = clients.find(callingUid, Binder.getCallingPid())?.application?.asBinder()
         return RemoteProcess(process, owner)
     }
@@ -183,7 +191,7 @@ public class ShizukuServer(
         LOGGER.d("attachApplication: %s, uid %d, pid %d", request.packageName, id.uid, id.pid)
 
         val isManager = request.packageName == host.managerPackageName
-        if (isManager) host.onManagerAttached(client)
+        host.onAttached(client)
         // Libraries from 12.2.0 wrap binders the API 13 way but attach the old way; a server that answers them as API
         // 13 then misreads their transactRemote, so they are told this is API 12.
         val version = if (request.api == ClientApi.Legacy) LEGACY_REPLY_VERSION else Protocol.SERVER_VERSION
@@ -211,10 +219,7 @@ public class ShizukuServer(
         requestCode: Int,
         data: Bundle?,
     ) {
-        if (!host.isManager(Binder.getCallingUid())) {
-            LOGGER.w("dispatchPermissionConfirmationResult from uid %d, not the manager", Binder.getCallingUid())
-            return
-        }
+        if (!callerIsManager("dispatchPermissionConfirmationResult")) return
         val decision = PermissionDecision.parse(data ?: return)
         val allowed = decision.grant == Grant.Allowed
         LOGGER.i("permission for uid %d, pid %d: %s", requestUid, requestPid, decision)
@@ -234,15 +239,18 @@ public class ShizukuServer(
         }
     }
 
-    override fun getFlagsForUid(uid: Int, mask: Int): Int {
-        enforceManagerPermission("getFlagsForUid")
-        return host.getFlagsForUid(uid, mask)
-    }
+    // Asked by anyone but the manager, these answer nothing rather than throw, as upstream's server does.
+    override fun getFlagsForUid(uid: Int, mask: Int): Int =
+        if (callerIsManager("getFlagsForUid")) host.getFlagsForUid(uid, mask) else 0
 
     override fun updateFlagsForUid(uid: Int, mask: Int, value: Int) {
-        enforceManagerPermission("updateFlagsForUid")
-        host.updateFlagsForUid(uid, mask, value)
+        if (callerIsManager("updateFlagsForUid")) host.updateFlagsForUid(uid, mask, value)
     }
+
+    private fun callerIsManager(func: String): Boolean =
+        host.isManager(Binder.getCallingUid()).also {
+            if (!it) LOGGER.w("%s from uid %d, not the manager", func, Binder.getCallingUid())
+        }
 
     // The calls Sui, the root backend, makes; this server is not one.
     override fun dispatchPackageChanged(intent: Intent?): Unit = Unit

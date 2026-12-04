@@ -18,8 +18,13 @@ internal object HostNative {
     /** Sets the terminal's window size, a `struct winsize` packed into a long. */
     @JvmStatic external fun setWindowSize(terminal: Int, size: Long)
 
-    /** The exit code of [pid], once it exits; 128 plus the signal when a signal killed it. */
-    @JvmStatic external fun waitFor(pid: Int): Int
+    /**
+     * Blocks until [pid] exits, and returns its exit code, 128 plus the signal when a signal killed it, without reaping
+     * it: until [reap], the pid cannot be anyone else's.
+     */
+    @JvmStatic external fun awaitExit(pid: Int): Int
+
+    @JvmStatic external fun reap(pid: Int)
 }
 
 internal object TerminalNative {
@@ -31,7 +36,10 @@ internal object TerminalNative {
     /** The window size of the terminal [fd], a `struct winsize` packed into a long. */
     @JvmStatic external fun windowSize(fd: Int): Long
 
-    /** Blocks until the window size changes (SIGWINCH). */
+    /** Starts listening for window size changes (SIGWINCH); call it before the first [windowSize]. */
+    @JvmStatic external fun watchWindowChanges()
+
+    /** Blocks until the window size changes, after [watchWindowChanges]. */
     @JvmStatic external fun awaitWindowChange()
 }
 

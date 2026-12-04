@@ -35,7 +35,22 @@ internal data class Ttys(val stdin: Boolean, val stdout: Boolean, val stderr: Bo
 }
 
 /** How the server starts the client's shell: its environment (null for the server's own) and working directory. */
-internal data class ShellSetup(val environment: List<String>?, val dir: String, val notice: String?)
+internal data class ShellSetup(val environment: List<String>?, val dir: WorkingDir)
+
+internal sealed interface WorkingDir {
+    val path: String
+
+    /** The client's own. */
+    data class Client(override val path: String) : WorkingDir
+
+    /** [FALLBACK_DIR], since the client's, [unreadable], is not the server's to enter (or the client sent none). */
+    data class Fallback(val unreadable: String?) : WorkingDir {
+        override val path: String = FALLBACK_DIR
+
+        val notice: String?
+            get() = unreadable?.let { "kish: $it is not readable here; starting in $FALLBACK_DIR" }
+    }
+}
 
 /** What [shellSetup] needs to know of the server. */
 internal data class ServerSide(val isRoot: Boolean, val path: String?, val canEnter: (String) -> Boolean)
@@ -64,19 +79,24 @@ internal fun shellSetup(clientEnvironment: List<String>, clientDir: String?, ser
         when (preserve) {
             Preserve.Verbatim -> clientEnvironment
             Preserve.ServerOwn -> null
-            Preserve.Adapted -> clientEnvironment.mapNotNull { adapt(it, server) }
+            Preserve.Adapted -> adapted(clientEnvironment, server)
         }
-    val dir = clientDir?.takeIf(server.canEnter)
-    val notice =
-        if (dir == null && clientDir != null) "kish: $clientDir is not readable here; starting in $FALLBACK_DIR"
-        else null
-    return ShellSetup(environment, dir ?: FALLBACK_DIR, notice)
+    val dir = clientDir?.takeIf(server.canEnter)?.let(WorkingDir::Client) ?: WorkingDir.Fallback(clientDir)
+    return ShellSetup(environment, dir)
 }
 
 private enum class Preserve {
     Verbatim,
     ServerOwn,
     Adapted,
+}
+
+/** The client's environment made usable by the shell user; none at all is the server's own, as rish had it. */
+private fun adapted(clientEnvironment: List<String>, server: ServerSide): List<String>? {
+    if (clientEnvironment.isEmpty()) return null
+    val variables = clientEnvironment.mapNotNull { adapt(it, server) }
+    val path = server.path?.takeIf { variables.none { it.startsWith("PATH=") } }?.let { "PATH=$it" }
+    return variables + listOfNotNull(path)
 }
 
 private fun adapt(variable: String, server: ServerSide): String? {

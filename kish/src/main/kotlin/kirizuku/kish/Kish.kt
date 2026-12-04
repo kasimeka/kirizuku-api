@@ -34,7 +34,8 @@ public object Kish {
         val stdout = ParcelFileDescriptor.createPipe()
         val stderr = if (ttys.stderr) null else ParcelFileDescriptor.createPipe()
         try {
-            createHost(server, ttys, args, Streams(stdin[0], stdout[1], stderr?.get(1)))
+            val remoteStderr = stderr?.let { ErrorStream.Pipe(it[1]) } ?: ErrorStream.Terminal
+            createHost(server, ttys, args, Streams(stdin[0], stdout[1], remoteStderr))
         } finally {
             stdin[0].close()
             stdout[1].close()
@@ -43,10 +44,14 @@ public object Kish {
 
         val raw = ttys.all && TerminalNative.makeRaw(STDIN)
         try {
-            copy("stdin", FileInputStream(FileDescriptor.`in`), ParcelFileDescriptor.AutoCloseOutputStream(stdin[1])) {}
+            copy(
+                "kish stdin",
+                FileInputStream(FileDescriptor.`in`),
+                ParcelFileDescriptor.AutoCloseOutputStream(stdin[1]),
+            ) {}
             val errors = stderr?.let {
                 copy(
-                    "stderr",
+                    "kish stderr",
                     ParcelFileDescriptor.AutoCloseInputStream(it[0]),
                     FileOutputStream(FileDescriptor.err),
                 ) {}
@@ -82,7 +87,7 @@ public object Kish {
                 data.writeByte(ttys.toByte())
                 data.writeFileDescriptor(remote.stdin.fileDescriptor)
                 data.writeFileDescriptor(remote.stdout.fileDescriptor)
-                remote.stderr?.let { data.writeFileDescriptor(it.fileDescriptor) }
+                (remote.stderr as? ErrorStream.Pipe)?.let { data.writeFileDescriptor(it.end.fileDescriptor) }
                 data.writeStringArray(args)
                 data.writeStringArray(environment)
                 data.writeString(File("").absolutePath)
@@ -92,6 +97,7 @@ public object Kish {
 
     /** Sends the terminal's size now and whenever it changes, for as long as the process lives. */
     private fun followWindowSize(server: IBinder, fd: Int) {
+        TerminalNative.watchWindowChanges()
         Thread(
                 {
                     try {
@@ -102,6 +108,8 @@ public object Kish {
                         }
                     } catch (e: RemoteException) {
                         Log.w(TAG, "setWindowSize", e)
+                    } catch (e: IllegalStateException) {
+                        Log.w(TAG, "awaitWindowChange", e)
                     }
                 },
                 "kish window size",

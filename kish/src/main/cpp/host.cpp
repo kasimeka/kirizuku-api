@@ -264,7 +264,7 @@ auto openStreams(JNIEnv* env, unsigned ttyMask, Streams& streams) -> bool
     }
     for (std::size_t i = 0; i < kStreams; ++i)
     {
-        const int source = streams.onTty.at(i) ? terminal : streams.shellEnds.at(i).get();
+        const int source = streams.onTty[i] ? terminal : streams.shellEnds[i].get();
         if (source < 0 || dup2(source, static_cast<int>(i)) < 0)
         {
             _exit(kExecFailed);
@@ -303,18 +303,23 @@ auto spawn(JNIEnv* env, jclass /*type*/, jbyteArray argBlock, jbyteArray envBloc
     }
 
     std::array<jint, static_cast<std::size_t>(End::Count)> ends{};
+    jintArray result = env->NewIntArray(static_cast<jsize>(ends.size()));
+    if (result == nullptr)
+    {
+        // The JVM is out of memory and the client will not hear of this shell: it goes before anyone can use it.
+        kill(pid, SIGKILL);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR)
+        {
+        }
+        return nullptr;
+    }
     ends[static_cast<std::size_t>(End::Pid)] = pid;
     for (std::size_t i = 0; i < kStreams; ++i)
     {
         ends.at(static_cast<std::size_t>(End::Stdin) + i) = streams.serverEnds.at(i).release();
     }
     ends[static_cast<std::size_t>(End::Terminal)] = streams.controller.release();
-
-    jintArray result = env->NewIntArray(static_cast<jsize>(ends.size()));
-    if (result != nullptr)
-    {
-        env->SetIntArrayRegion(result, 0, static_cast<jsize>(ends.size()), ends.data());
-    }
+    env->SetIntArrayRegion(result, 0, static_cast<jsize>(ends.size()), ends.data());
     return result;
 }
 
@@ -329,28 +334,26 @@ void setWindowSize(JNIEnv* /*env*/, jclass /*type*/, jint terminal, jlong size)
     }
 }
 
-auto waitFor(JNIEnv* /*env*/, jclass /*type*/, jint pid) -> jint
+auto awaitExit(JNIEnv* env, jclass /*type*/, jint pid) -> jint
 {
-    int status = 0;
-    while (true)
+    siginfo_t info{};
+    while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) != 0)
     {
-        if (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
         {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            logError(kTag, "waitpid", errno);
-            return -1;
+            throwIllegalState(env, "waitid", errno);
+            return 0;
         }
-        if (WIFEXITED(status))
-        {
-            return WEXITSTATUS(status);
-        }
-        if (WIFSIGNALED(status))
-        {
-            return kSignalBase + WTERMSIG(status);
-        }
+    }
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-union-access): siginfo_t is POSIX's own layout
+    return info.si_code == CLD_EXITED ? info.si_status : kSignalBase + info.si_status;
+    // NOLINTEND(cppcoreguidelines-pro-type-union-access)
+}
+
+void reap(JNIEnv* /*env*/, jclass /*type*/, jint pid)
+{
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR)
+    {
     }
 }
 
@@ -367,7 +370,8 @@ auto registerHostNatives(JNIEnv* env) -> bool
     const std::array methods{
         JNINativeMethod{"spawn", "([B[B[BB)[I", reinterpret_cast<void*>(spawn)},
         JNINativeMethod{"setWindowSize", "(IJ)V", reinterpret_cast<void*>(setWindowSize)},
-        JNINativeMethod{"waitFor", "(I)I", reinterpret_cast<void*>(waitFor)},
+        JNINativeMethod{"awaitExit", "(I)I", reinterpret_cast<void*>(awaitExit)},
+        JNINativeMethod{"reap", "(I)V", reinterpret_cast<void*>(reap)},
     };
     // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     return env->RegisterNatives(type, methods.data(), static_cast<jint>(methods.size())) == JNI_OK;

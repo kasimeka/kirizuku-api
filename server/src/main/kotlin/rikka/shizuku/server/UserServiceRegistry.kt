@@ -11,7 +11,10 @@ import android.os.RemoteCallbackList
 import android.os.RemoteException
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import moe.shizuku.server.IShizukuServiceConnection
 import rikka.hidden.compat.PackageManagerApis
 import rikka.shizuku.protocol.ClientApi
@@ -54,10 +57,25 @@ internal constructor(
         data object Starting : State
 
         class Running(val service: IBinder, val death: IBinder.DeathRecipient) : State
+
+        data object Removed : State
     }
 
-    // Guarded by the registry's lock, as is lifetime.
+    // Guarded by the registry's lock, as is lifetime; changed only by moveTo.
     internal var state: State = State.Starting
+        private set
+
+    /** The only way the state changes: Starting to Running, and either to Removed. */
+    internal fun moveTo(next: State) {
+        val legal =
+            when (next) {
+                State.Starting -> false
+                is State.Running -> state == State.Starting
+                State.Removed -> state != State.Removed
+            }
+        check(legal) { "$key: $state to $next" }
+        state = next
+    }
 
     internal val startTimeout = Runnable { onStartTimeout(this) }
 
@@ -66,8 +84,8 @@ internal constructor(
             override fun onCallbackDied(callback: IShizukuServiceConnection) = onConnectionsGone(this@UserServiceRecord)
         }
 
-    internal val runningService: IBinder?
-        get() = (state as? State.Running)?.service?.takeIf { it.pingBinder() }
+    /** The service, if it runs and answers a ping (a binder call). */
+    internal fun pingService(): IBinder? = (state as? State.Running)?.service?.takeIf { it.pingBinder() }
 }
 
 /**
@@ -76,7 +94,10 @@ internal constructor(
  */
 public class UserServiceRegistry(private val host: UserServiceHost, private val mainHandler: Handler) {
     private val records = HashMap<UserServiceKey, UserServiceRecord>() // guarded by this
-    private val launcher = Executors.newSingleThreadExecutor { Thread(it, "UserServiceLauncher") }
+    private val launcher =
+        ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(MAX_PENDING_STARTS)) {
+            Thread(it, "UserServiceLauncher")
+        }
 
     /** addUserService: the answer a client of [api] expects. */
     public fun add(connection: IShizukuServiceConnection, options: Bundle, callingUid: Int, api: ClientApi): Int {
@@ -88,7 +109,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             return when (request.start) {
                 UserServiceStart.PeekOnly -> {
                     existing?.connections?.register(connection)
-                    val running = existing?.runningService
+                    val running = existing?.pingService()
                     if (running != null) connectTo(connection, running)
                     when {
                         running == null -> if (api.isV13) NOT_RUNNING_V13 else NOT_RUNNING_LEGACY
@@ -99,7 +120,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 UserServiceStart.Start -> {
                     val record = reusable(existing, requested) ?: create(requested, packageInfo, callingUid)
                     record.connections.register(connection)
-                    record.runningService?.let { connectTo(connection, it) }
+                    record.pingService()?.let { connectTo(connection, it) }
                     STARTED
                 }
             }
@@ -140,7 +161,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 removeLocked(record)
                 return
             }
-            record.state = UserServiceRecord.State.Running(service, death)
+            record.moveTo(UserServiceRecord.State.Running(service, death))
             record.broadcast { it.connected(service) }
         }
     }
@@ -162,7 +183,8 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val alive =
             when (existing.state) {
                 UserServiceRecord.State.Starting -> true
-                is UserServiceRecord.State.Running -> existing.runningService != null
+                is UserServiceRecord.State.Running -> existing.pingService() != null
+                UserServiceRecord.State.Removed -> false
             }
         if (existing.versionCode != options.versionCode || !alive) {
             LOGGER.i("replacing %s (version %d, alive %b)", existing.key, existing.versionCode, alive)
@@ -195,28 +217,48 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val use32Bit = options.use32BitAppProcess && Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()
         val command = host.startCommand(launch, use32Bit)
         LOGGER.i("starting %s (version %d, %s)", record.key, record.versionCode, record.lifetime)
-        launcher.execute { start(record, command) }
+        try {
+            launcher.execute { start(record, command) }
+        } catch (_: RejectedExecutionException) {
+            LOGGER.e("%d user services are starting already; not starting %s", MAX_PENDING_STARTS, record.key)
+            removeLocked(record)
+        }
         return record
     }
 
-    /** Runs [command]; it starts the process in the background and returns at once. */
+    /** Runs [command], which starts the process in the background and returns at once. */
     private fun start(record: UserServiceRecord, command: String) {
-        val exitCode =
-            try {
-                // No output is read, so none is kept: the service's process would block on a full pipe.
-                val sh = Runtime.getRuntime().exec(arrayOf(SHELL, "-c", "exec </dev/null >/dev/null 2>&1; $command"))
-                sh.outputStream.close()
-                sh.inputStream.close()
-                sh.errorStream.close()
-                sh.waitFor()
-            } catch (e: IOException) {
-                LOGGER.e(e, "could not run the shell for %s", record.key)
-                SHELL_FAILED
-            }
+        val exitCode = runShell(command)
         if (exitCode != 0) {
-            LOGGER.e("the shell starting %s exited with %d", record.key, exitCode)
+            LOGGER.e("the shell starting %s failed (exit code %s)", record.key, exitCode)
             remove(record)
         }
+    }
+
+    /** The shell's exit code, or null when it could not run or did not return in time. */
+    private fun runShell(command: String): Int? =
+        try {
+            // No output is read, so none is kept: the service's process would block on a full pipe.
+            awaitShell(Runtime.getRuntime().exec(arrayOf(SHELL, "-c", "exec </dev/null >/dev/null 2>&1; $command")))
+        } catch (e: IOException) {
+            LOGGER.e(e, "could not run the shell")
+            null
+        }
+
+    private fun awaitShell(sh: Process): Int? {
+        sh.outputStream.close()
+        sh.inputStream.close()
+        sh.errorStream.close()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHELL_TIMEOUT_MILLIS)
+        while (System.nanoTime() < deadline) {
+            try {
+                return sh.exitValue()
+            } catch (_: IllegalThreadStateException) {
+                Thread.sleep(SHELL_POLL_MILLIS)
+            }
+        }
+        sh.destroy()
+        return null
     }
 
     private fun onConnectionsGone(record: UserServiceRecord) {
@@ -229,13 +271,17 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
     }
 
     private fun removeLocked(record: UserServiceRecord) {
-        if (!records.remove(record.key, record)) return
-        when (val state = record.state) {
+        val state = record.state
+        if (state == UserServiceRecord.State.Removed) return
+        records.remove(record.key, record)
+        record.moveTo(UserServiceRecord.State.Removed)
+        when (state) {
             UserServiceRecord.State.Starting -> mainHandler.removeCallbacks(record.startTimeout)
             is UserServiceRecord.State.Running -> {
                 state.service.unlinkToDeath(state.death, 0)
                 destroy(state.service)
             }
+            UserServiceRecord.State.Removed -> Unit
         }
         record.broadcast { it.died() }
         record.connections.kill()
@@ -281,7 +327,9 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val LOGGER = Logger("UserServices")
 
         const val SHELL = "/system/bin/sh"
-        const val SHELL_FAILED = -1
+        const val SHELL_TIMEOUT_MILLIS = 10_000L
+        const val SHELL_POLL_MILLIS = 20L
+        const val MAX_PENDING_STARTS = 32
         const val START_TIMEOUT_MILLIS = 30_000L
 
         // PackageManager.MATCH_UNINSTALLED_PACKAGES, which the hidden API's int flags overload takes.

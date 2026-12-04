@@ -16,8 +16,8 @@ public interface ServerHost {
     /** The decision kept for [uid], or null when the user has not made one. */
     public fun storedGrant(uid: Int): Grant?
 
-    /** The manager attached; [client] is its process. */
-    public fun onManagerAttached(client: Client)
+    /** A client attached, the manager among them ([Client.packageName] is [managerPackageName]). */
+    public fun onAttached(client: Client)
 
     /**
      * Asks the user whether [client] may use the server; the manager answers with dispatchPermissionConfirmationResult.
