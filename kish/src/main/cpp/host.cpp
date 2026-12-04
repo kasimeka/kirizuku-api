@@ -17,8 +17,9 @@
 #include <sys/wait.h>
 #include <termios.h> // IWYU pragma: keep (winsize and the TIOC requests, through bionic's internal headers)
 #include <unistd.h>
+#include <memory>
+#include <cstdlib>
 #include <utility>
-#include <vector>
 
 // The C runtime's; unistd.h declares it only under _GNU_SOURCE.
 extern char** environ; // NOLINT(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables)
@@ -31,8 +32,10 @@ namespace
 constexpr const char* kTag = "kish";
 constexpr const char* kShell = "/system/bin/sh";
 
-// A client may pass at most this many arguments and environment variables; the kernel's own limit is in bytes.
+// A client may pass at most this many arguments and environment variables, in at most this many bytes for each list;
+// the kernel's own limit for both together is a quarter of the stack limit, 2 MiB by default.
 constexpr std::size_t kMaxStrings = 4096;
+constexpr std::size_t kMaxBlockBytes = 1U << 20U;
 
 // Longer than any /dev/pts/<n>.
 constexpr std::size_t kPtyPathMax = 64;
@@ -107,17 +110,50 @@ class Fd
 };
 
 // The bytes of a Java byte array, which are NUL-terminated strings (KishProtocol.kt's nulTerminated).
-auto bytesOf(JNIEnv* env, jbyteArray array) -> std::vector<char>
+struct Block
+{
+    struct Free
+    {
+        void operator()(char* block) const
+        {
+            std::free(block); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): see readBlock
+        }
+    };
+
+    std::unique_ptr<char, Free> bytes;
+    std::size_t size = 0;
+
+    [[nodiscard]] auto view() const -> std::span<const char>
+    {
+        return {bytes.get(), size};
+    }
+};
+
+// Copies array into block; false, with an exception pending, when it is too long or cannot be held.
+auto readBlock(JNIEnv* env, jbyteArray array, Block& block) -> bool
 {
     const jsize length = env->GetArrayLength(array);
-    std::vector<char> bytes(static_cast<std::size_t>(length));
+    if (length < 0 || std::cmp_greater(length, kMaxBlockBytes))
+    {
+        throwIllegalState(env, "too many bytes of arguments or environment", 0);
+        return false;
+    }
+    block.size = static_cast<std::size_t>(length);
+    // malloc, whose failure is a null: operator new's is an exception, which this library is built without.
+    block.bytes.reset(static_cast<char*>(
+        std::malloc(block.size + 1))); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+    if (!block.bytes)
+    {
+        throwIllegalState(env, "out of memory", 0);
+        return false;
+    }
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): jbyte is signed char, the same bytes as char
-    env->GetByteArrayRegion(array, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
-    return bytes;
+    env->GetByteArrayRegion(array, 0, length, reinterpret_cast<jbyte*>(block.bytes.get()));
+    return true;
 }
 
 // Points out at each string of block, then a null; false when block is not NUL-terminated strings that fit out.
-auto splitStrings(const std::vector<char>& block, std::span<const char*> out) -> bool
+auto splitStrings(std::span<const char> block, std::span<const char*> out) -> bool
 {
     if (!block.empty() && block.back() != '\0')
     {
@@ -145,9 +181,9 @@ auto splitStrings(const std::vector<char>& block, std::span<const char*> out) ->
 // What the shell runs with: argv and envp point into the blocks, which outlive the fork.
 struct Command
 {
-    std::vector<char> args;
-    std::vector<char> environment;
-    std::vector<char> dir;
+    Block args;
+    Block environment;
+    Block dir;
     std::array<const char*, kMaxStrings + 2> argv{};
     std::array<const char*, kMaxStrings + 1> envv{};
     const char* const* envp = nullptr;
@@ -156,9 +192,12 @@ struct Command
 // Fills command from the client's blocks; false, with an exception pending, when one is malformed.
 auto readCommand(JNIEnv* env, jbyteArray argBlock, jbyteArray envBlock, jbyteArray dirBlock, Command& command) -> bool
 {
-    command.args = bytesOf(env, argBlock);
     command.argv[0] = kShell;
-    if (!splitStrings(command.args, std::span(command.argv).subspan(1)))
+    if (!readBlock(env, argBlock, command.args))
+    {
+        return false;
+    }
+    if (!splitStrings(command.args.view(), std::span(command.argv).subspan(1)))
     {
         throwIllegalState(env, "malformed arguments", 0);
         return false;
@@ -166,16 +205,22 @@ auto readCommand(JNIEnv* env, jbyteArray argBlock, jbyteArray envBlock, jbyteArr
     command.envp = environ;
     if (envBlock != nullptr)
     {
-        command.environment = bytesOf(env, envBlock);
-        if (!splitStrings(command.environment, command.envv))
+        if (!readBlock(env, envBlock, command.environment))
+        {
+            return false;
+        }
+        if (!splitStrings(command.environment.view(), command.envv))
         {
             throwIllegalState(env, "malformed environment", 0);
             return false;
         }
         command.envp = command.envv.data();
     }
-    command.dir = bytesOf(env, dirBlock);
-    if (command.dir.empty() || command.dir.back() != '\0')
+    if (!readBlock(env, dirBlock, command.dir))
+    {
+        return false;
+    }
+    if (command.dir.size == 0 || command.dir.view().back() != '\0')
     {
         throwIllegalState(env, "malformed directory", 0);
         return false;
@@ -274,7 +319,8 @@ auto openStreams(JNIEnv* env, unsigned ttyMask, Streams& streams) -> bool
     {
         close(terminal);
     }
-    chdir(command.dir.data()); // KishService checked that it can; a race that removed it leaves the shell where it is
+    chdir(command.dir.bytes
+              .get()); // KishService checked that it can; a race that removed it leaves the shell where it is
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): execve's C signature, which does not write to them
     execve(kShell, const_cast<char* const*>(command.argv.data()), const_cast<char* const*>(command.envp));
     _exit(kExecFailed);

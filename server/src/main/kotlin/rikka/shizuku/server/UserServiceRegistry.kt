@@ -33,12 +33,21 @@ public interface UserServiceHost {
      * The shell command that starts [launch]'s process in the background. It runs as the server, so every part that
      * comes from the client must be quoted (UserServiceLaunch.shellArguments does).
      */
-    public fun startCommand(launch: UserServiceLaunch, use32Bit: Boolean): String
+    public fun startCommand(launch: UserServiceLaunch, appProcess: AppProcess): String
 
     /** A record was made for an app's service; [UserServiceRecord.remove] removes it. */
     public fun onRecordCreated(record: UserServiceRecord, packageInfo: PackageInfo)
 
     public fun onRecordRemoved(record: UserServiceRecord)
+}
+
+/** Which app_process a user service runs in. */
+public enum class AppProcess {
+    /** The device's own, 64-bit where it can be. */
+    Default,
+
+    /** The 32-bit one, which the app asked for and the device has. */
+    ThirtyTwoBit,
 }
 
 /** One user service the server keeps, from the moment it is asked for until it is removed. */
@@ -224,8 +233,10 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 processName = "${record.key.packageName}:${options.processNameSuffix}",
                 debug = if (options.debuggable) UserServiceDebug.Debuggable else UserServiceDebug.Off,
             )
-        val use32Bit = options.use32BitAppProcess && Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()
-        val command = host.startCommand(launch, use32Bit)
+        val appProcess =
+            if (options.use32BitAppProcess && Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()) AppProcess.ThirtyTwoBit
+            else AppProcess.Default
+        val command = host.startCommand(launch, appProcess)
         LOGGER.i("starting %s (version %d, %s)", record.key, record.versionCode, record.lifetime)
         try {
             launcher.execute { start(record, command) }

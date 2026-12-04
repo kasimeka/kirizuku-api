@@ -2,21 +2,37 @@
 
 #include <android/log.h>
 #include <jni.h>
-#include <string>
-#include <system_error>
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <string_view>
 
 namespace kish
 {
 namespace
 {
 
-auto describe(const char* what, int errnum) -> std::string
+// Room for any message kish gives with errno's description after it; a longer one is cut short.
+constexpr std::size_t kMessageMax = 256;
+
+using Message = std::array<char, kMessageMax>;
+
+// what, then ": " and errno's description when errnum is not 0, NUL-terminated.
+auto describe(std::string_view what, int errnum) -> Message
 {
-    std::string message = what;
+    Message message{};
+    auto* end = message.begin();
+    const auto append = [&](std::string_view part) {
+        const auto room = static_cast<std::size_t>(message.end() - 1 - end);
+        end = std::copy_n(part.begin(), std::min(part.size(), room), end);
+    };
+    append(what);
     if (errnum != 0)
     {
-        message += ": " + std::generic_category().message(errnum);
+        append(": ");
+        append(std::strerror(errnum)); // bionic's is thread-safe: it uses a buffer of each thread's own
     }
+    *end = '\0';
     return message;
 }
 
@@ -27,13 +43,13 @@ void throwIllegalState(JNIEnv* env, const char* what, int errnum)
     jclass type = env->FindClass("java/lang/IllegalStateException");
     if (type != nullptr)
     {
-        env->ThrowNew(type, describe(what, errnum).c_str());
+        env->ThrowNew(type, describe(what, errnum).data());
     }
 }
 
 void logError(const char* tag, const char* what, int errnum)
 {
-    __android_log_write(ANDROID_LOG_ERROR, tag, describe(what, errnum).c_str());
+    __android_log_write(ANDROID_LOG_ERROR, tag, describe(what, errnum).data());
 }
 
 } // namespace kish

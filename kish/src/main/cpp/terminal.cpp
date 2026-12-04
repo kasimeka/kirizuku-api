@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <fcntl.h> // IWYU pragma: keep (O_* and F_* through bionic's internal headers)
 #include <jni.h>
-#include <mutex>
 #include <optional>
 #include <signal.h>    // NOLINT(modernize-deprecated-headers): sigaction is POSIX, not in csignal
 #include <sys/ioctl.h> // IWYU pragma: keep (ioctl, and TIOCGWINSZ through bionic's internal headers)
@@ -28,8 +27,7 @@ constexpr std::size_t kChangesBatch = 64;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables): the process has one terminal, kish's, and a signal
 // handler reaches only globals
-// The terminal's settings before makeRaw, for restore.
-std::mutex savedMutex;
+// The terminal's settings before makeRaw, for restore; kish calls both from its one starting thread.
 std::optional<termios> saved;
 
 // SIGWINCH reaches awaitWindowChange through a pipe: the handler only writes to it, which is async-signal-safe.
@@ -65,7 +63,6 @@ auto makeRaw(JNIEnv* /*env*/, jclass /*type*/, jint fd) -> jboolean
     {
         return JNI_FALSE;
     }
-    const std::scoped_lock lock(savedMutex);
     saved = settings;
     cfmakeraw(&settings);
     return tcsetattr(fd, TCSANOW, &settings) == 0 ? JNI_TRUE : JNI_FALSE;
@@ -73,7 +70,6 @@ auto makeRaw(JNIEnv* /*env*/, jclass /*type*/, jint fd) -> jboolean
 
 void restore(JNIEnv* /*env*/, jclass /*type*/, jint fd)
 {
-    const std::scoped_lock lock(savedMutex);
     if (saved && tcsetattr(fd, TCSANOW, &*saved) != 0)
     {
         logError(kTag, "tcsetattr", errno);
