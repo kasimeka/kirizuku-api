@@ -63,6 +63,25 @@ class KishProtocolTest {
     }
 
     @Test
+    fun aCommandRunsLikeSudo() {
+        val pipes = Ttys(stdin = false, stdout = false, stderr = false)
+        assertEquals(
+            listOf("-c", "exec \"\$@\"", "kish", "pm", "list", "users"),
+            shellArguments(listOf("pm", "list", "users"), pipes),
+        )
+        assertEquals(listOf("-c", "id"), shellArguments(listOf("-c", "id"), pipes))
+        assertEquals(emptyList<String>(), shellArguments(emptyList(), pipes))
+    }
+
+    @Test
+    fun noArgumentsOnATerminalIsAnInteractiveShell() {
+        val terminal = Ttys(stdin = true, stdout = true, stderr = true)
+        val args = shellArguments(emptyList(), terminal)
+        assertEquals("-c", args.first())
+        assert(args.last().endsWith("ENV=\$rc exec /system/bin/sh -i"))
+    }
+
+    @Test
     fun stringsAreNulTerminated() {
         assertArrayEquals(byteArrayOf('a'.code.toByte(), 0, 0), nulTerminated(listOf("a", "")))
     }

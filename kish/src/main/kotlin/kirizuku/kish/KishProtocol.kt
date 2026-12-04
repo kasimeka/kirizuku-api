@@ -111,6 +111,45 @@ private fun adapt(variable: String, server: ServerSide): String? {
     }
 }
 
+/**
+ * What the remote `sh` is run with for the arguments kish was given: none starts a shell, interactive on a terminal;
+ * ones starting with `-` are `sh`'s own (`kish -c '...'`); anything else is a command to run, as with sudo (`kish pm
+ * list packages`).
+ */
+internal fun shellArguments(args: List<String>, ttys: Ttys): List<String> =
+    when {
+        args.isEmpty() && ttys.stdin && ttys.stdout -> listOf("-c", INTERACTIVE)
+        args.isEmpty() || args.first().startsWith("-") -> args
+        else -> listOf("-c", "exec \"\$@\"", "kish") + args
+    }
+
+/**
+ * An interactive shell with a prompt worth looking at: Android's mkshrc sets a plain one whatever comes before, so this
+ * writes an rc that sources it and then sets the prompt (user@host:dir, red for root, the last exit code when it
+ * failed) and coloured ls and grep, and starts `sh -i` with ENV pointing at it. The rc is kept where the shell user's
+ * files go, /data/local/tmp, and replaced whole on each start.
+ */
+private val INTERACTIVE =
+    """
+        rc=/data/local/tmp/.kishrc
+        cat > "${'$'}rc.${'$'}${'$'}" <<'EOF'
+        . /system/etc/mkshrc
+        e=${'$'}(printf '') d=${'$'}(printf '') name=${'$'}(id -un)
+        if (( USER_ID )); then sign='${'$'}' colour=32; else sign='#' colour=31; fi
+        PS1="${'$'}d
+    ${'$'}d${'$'}e[1;${'$'}{colour}m${'$'}d${'$'}name@${'$'}HOSTNAME${'$'}d${'$'}e[0m${'$'}d:${'$'}d${'$'}e[1;34m${'$'}d\${'$'}{PWD:-?}${'$'}d${'$'}e[0m${'$'}d\${'$'}{|
+        	local x=\${'$'}?
+        	(( x )) && REPLY=" ${'$'}d${'$'}e[31m${'$'}d\${'$'}x${'$'}d${'$'}e[0m${'$'}d"
+        	return \${'$'}x
+        } ${'$'}sign "
+        alias ls='ls --color=auto' grep='grep --color=auto' ll='ls -lAh --color=auto'
+        unset e d name sign colour
+        EOF
+        mv -f "${'$'}rc.${'$'}${'$'}" "${'$'}rc"
+        ENV=${'$'}rc exec /system/bin/sh -i
+    """
+        .trimIndent()
+
 /** [strings] as consecutive NUL-terminated UTF-8 strings, for the native side's argv and envp. */
 internal fun nulTerminated(strings: List<String>): ByteArray {
     require(strings.none { '\u0000' in it }) { "a C string cannot hold NUL" }
