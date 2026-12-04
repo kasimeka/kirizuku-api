@@ -1,0 +1,63 @@
+package kirizuku.kish
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class KishProtocolTest {
+    private val termuxHome = "/data/data/com.termux/files/home"
+    private val adb = ServerSide(isRoot = false, path = "/system/bin") { !it.startsWith("/data/data/") }
+    private val root = adb.copy(isRoot = true)
+    private val termux =
+        listOf("PATH=/data/data/com.termux/files/usr/bin", "LD_PRELOAD=libtermux-exec.so", "HOME=$termuxHome", "LANG=C")
+
+    @Test
+    fun ttysRoundTripThroughTheirByte() {
+        for (mask in 0..7) assertEquals(mask.toByte(), Ttys.of(mask.toByte()).toByte())
+        assertEquals(Ttys(stdin = true, stdout = false, stderr = true), Ttys.of(5))
+    }
+
+    @Test
+    fun adbAdaptsATerminalAppsEnvironment() {
+        val setup = shellSetup(termux, termuxHome, adb)
+        assertEquals(
+            listOf(
+                "PATH=/system/bin:/data/data/com.termux/files/usr/bin",
+                "HOME=$FALLBACK_DIR",
+                "LANG=C",
+            ),
+            setup.environment,
+        )
+        assertEquals(FALLBACK_DIR, setup.dir)
+        assertEquals("kish: $termuxHome is not readable here; starting in $FALLBACK_DIR", setup.notice)
+    }
+
+    @Test
+    fun rootKeepsTheEnvironmentAsItIs() {
+        assertEquals(termux, shellSetup(termux, "/sdcard", root).environment)
+    }
+
+    @Test
+    fun preserveEnvOverridesTheDefault() {
+        assertEquals(termux + "KISH_PRESERVE_ENV=1", shellSetup(termux + "KISH_PRESERVE_ENV=1", null, adb).environment)
+        assertNull(shellSetup(termux + "RISH_PRESERVE_ENV=0", null, root).environment)
+    }
+
+    @Test
+    fun aReachableDirectoryIsKeptWithoutNotice() {
+        val setup = shellSetup(emptyList(), "/sdcard", adb)
+        assertEquals("/sdcard", setup.dir)
+        assertNull(setup.notice)
+    }
+
+    @Test
+    fun stringsAreNulTerminated() {
+        assertArrayEquals(byteArrayOf('a'.code.toByte(), 0, 0), nulTerminated(listOf("a", "")))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aStringWithNulIsRefused() {
+        nulTerminated(listOf("a\u0000b"))
+    }
+}

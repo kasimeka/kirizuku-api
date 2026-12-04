@@ -1,0 +1,105 @@
+package kirizuku.kish
+
+import java.io.ByteArrayOutputStream
+import rikka.shizuku.protocol.Transactions
+
+/** kish's transactions on the server's binder, with IShizukuService's interface token. */
+internal object KishTransactions {
+    /** tty mask, stdin, stdout, stderr (only when not a tty), argv, environment, working directory. */
+    const val CREATE_HOST = Transactions.SHELL_FIRST
+
+    /** The terminal's window size, a packed `struct winsize`. */
+    const val SET_WINDOW_SIZE = Transactions.SHELL_FIRST + 1
+
+    /** The remote shell's exit code. */
+    const val GET_EXIT_CODE = Transactions.SHELL_FIRST + 2
+}
+
+/** Which of the terminal's standard streams are a tty, sent as one byte. */
+internal data class Ttys(val stdin: Boolean, val stdout: Boolean, val stderr: Boolean) {
+    val any: Boolean
+        get() = stdin || stdout || stderr
+
+    val all: Boolean
+        get() = stdin && stdout && stderr
+
+    fun toByte(): Byte = ((if (stdin) IN else 0) or (if (stdout) OUT else 0) or (if (stderr) ERR else 0)).toByte()
+
+    companion object {
+        private const val IN = 1
+        private const val OUT = 1 shl 1
+        private const val ERR = 1 shl 2
+
+        fun of(mask: Byte): Ttys = mask.toInt().let { Ttys(it and IN != 0, it and OUT != 0, it and ERR != 0) }
+    }
+}
+
+/** How the server starts the client's shell: its environment (null for the server's own) and working directory. */
+internal data class ShellSetup(val environment: List<String>?, val dir: String, val notice: String?)
+
+/** What [shellSetup] needs to know of the server. */
+internal data class ServerSide(val isRoot: Boolean, val path: String?, val canEnter: (String) -> Boolean)
+
+/** Where a shell starts when the client's directory is not the server's to enter: a terminal app's, under adb. */
+internal const val FALLBACK_DIR = "/data/local/tmp"
+
+/**
+ * The shell's setup. KISH_PRESERVE_ENV=1 keeps the client's environment as it is, and 0 takes the server's. Unset, root
+ * keeps the client's, and adb adapts it: a terminal app's PATH, LD_PRELOAD, HOME and TMPDIR point into the app's
+ * private files, which the shell user cannot read, so the system's PATH goes first, LD_PRELOAD goes, and an unreachable
+ * HOME or TMPDIR becomes [FALLBACK_DIR]. Upstream rish's RISH_PRESERVE_ENV is read the same way.
+ */
+internal fun shellSetup(clientEnvironment: List<String>, clientDir: String?, server: ServerSide): ShellSetup {
+    val preserve =
+        clientEnvironment.firstNotNullOfOrNull {
+            when (it) {
+                "KISH_PRESERVE_ENV=1",
+                "RISH_PRESERVE_ENV=1" -> Preserve.Verbatim
+                "KISH_PRESERVE_ENV=0",
+                "RISH_PRESERVE_ENV=0" -> Preserve.ServerOwn
+                else -> null
+            }
+        } ?: if (server.isRoot) Preserve.Verbatim else Preserve.Adapted
+    val environment =
+        when (preserve) {
+            Preserve.Verbatim -> clientEnvironment
+            Preserve.ServerOwn -> null
+            Preserve.Adapted -> clientEnvironment.mapNotNull { adapt(it, server) }
+        }
+    val dir = clientDir?.takeIf(server.canEnter)
+    val notice =
+        if (dir == null && clientDir != null) "kish: $clientDir is not readable here; starting in $FALLBACK_DIR"
+        else null
+    return ShellSetup(environment, dir ?: FALLBACK_DIR, notice)
+}
+
+private enum class Preserve {
+    Verbatim,
+    ServerOwn,
+    Adapted,
+}
+
+private fun adapt(variable: String, server: ServerSide): String? {
+    val name = variable.substringBefore('=')
+    val value = variable.substringAfter('=', "")
+    return when (name) {
+        "LD_PRELOAD" -> null
+        "PATH" -> "PATH=" + listOfNotNull(server.path, value.ifEmpty { null }).joinToString(":")
+        "HOME",
+        "TMPDIR" -> if (server.canEnter(value)) variable else "$name=$FALLBACK_DIR"
+        else -> variable
+    }
+}
+
+/** [strings] as consecutive NUL-terminated UTF-8 strings, for the native side's argv and envp. */
+internal fun nulTerminated(strings: List<String>): ByteArray {
+    require(strings.none { '\u0000' in it }) { "a C string cannot hold NUL" }
+    return ByteArrayOutputStream()
+        .apply {
+            strings.forEach {
+                write(it.toByteArray())
+                write(0)
+            }
+        }
+        .toByteArray()
+}

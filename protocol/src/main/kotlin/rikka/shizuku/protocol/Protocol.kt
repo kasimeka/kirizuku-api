@@ -29,8 +29,8 @@ public object Transactions {
     /** Sent to a user service when it is removed: `destroy() = 16777114` in the app's own AIDL. */
     public const val USER_SERVICE_DESTROY: Int = 16_777_115
 
-    /** The first of rish's transactions on the server binder. */
-    public const val RISH_FIRST: Int = 30_000
+    /** The first of the remote shell's transactions on the server binder: kish's, and upstream rish's before it. */
+    public const val SHELL_FIRST: Int = 30_000
 }
 
 /** The per-uid flags the manager reads and writes with getFlagsForUid and updateFlagsForUid. */

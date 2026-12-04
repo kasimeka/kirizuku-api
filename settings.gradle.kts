@@ -22,4 +22,4 @@ dependencyResolutionManagement {
 rootProject.name = "kirizuku-api"
 
 // The slices, each one module; kirizuku depends on them as kirizuku.api:<name> (build.gradle.kts).
-include(":protocol", ":client", ":provider")
+include(":protocol", ":client", ":provider", ":server", ":kish")
