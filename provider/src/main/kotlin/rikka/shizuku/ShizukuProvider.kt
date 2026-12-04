@@ -58,7 +58,7 @@ public open class ShizukuProvider : ContentProvider() {
         val context = checkNotNull(context) { "called before attachInfo" }
         val binder = extras.deliveredBinder()
         when {
-            Shizuku.pingBinder() -> Log.d(TAG, "sendBinder while a live binder is attached")
+            Shizuku.binder?.pingBinder() == true -> Log.d(TAG, "sendBinder while a live binder is attached")
             binder == null -> Log.w(TAG, "sendBinder without a binder")
             else -> {
                 Shizuku.onBinderReceived(binder, context.packageName)
@@ -126,7 +126,10 @@ public open class ShizukuProvider : ContentProvider() {
         @JvmStatic
         public fun requestBinderForNonProviderProcess(context: Context) {
             if (processRole == ProcessRole.Provider) return
-            if (receiverRegistered.compareAndSet(false, true)) registerBinderReceiver(context)
+            // The application context: an activity's would be kept alive for as long as the process lives.
+            if (receiverRegistered.compareAndSet(false, true)) {
+                registerBinderReceiver(context.applicationContext ?: context)
+            }
 
             val reply =
                 try {
@@ -136,10 +139,9 @@ public open class ShizukuProvider : ContentProvider() {
                         null,
                         Bundle(),
                     )
-                } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "the provider's process has no binder to share", e)
-                    null
-                } catch (e: SecurityException) {
+                } catch (
+                    // Whatever the provider's process throws comes back here; none of it is this process's to handle.
+                    @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                     Log.w(TAG, "the provider's process has no binder to share", e)
                     null
                 }

@@ -11,6 +11,7 @@ import moe.shizuku.server.IShizukuService
 import rikka.shizuku.protocol.AttachRequest
 import rikka.shizuku.protocol.BindReply
 import rikka.shizuku.protocol.ClientApi
+import rikka.shizuku.protocol.ClientPermission
 import rikka.shizuku.protocol.Grant
 import rikka.shizuku.protocol.PermissionDecision
 import rikka.shizuku.protocol.Protocol
@@ -35,14 +36,8 @@ internal sealed interface Connection {
     /** attachApplication was sent; the server's bindApplication has not come yet. */
     data class Attaching(override val link: Link) : Connection
 
-    data class Ready(override val link: Link, val server: ServerInfo, val permission: PermissionState) : Connection
-}
-
-/** What the client knows of its own permission; each part, once true, stays true for the binder's life. */
-internal data class PermissionState(val granted: Boolean, val shouldShowRationale: Boolean) {
-    companion object {
-        val UNKNOWN = PermissionState(granted = false, shouldShowRationale = false)
-    }
+    /** [permission] is what the client has learnt so far, from the server's answer and calls since. */
+    data class Ready(override val link: Link, val server: ServerInfo, val permission: ClientPermission) : Connection
 }
 
 /** The connection's state machine; every change is a [transition] from the state it was decided on. */
@@ -58,18 +53,27 @@ internal object ServerConnection {
         if (state.get().link?.binder === binder) return
 
         val link = Link(binder, ::onDied)
+        try {
+            binder.linkToDeath(link, 0)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "the server died before it could be attached", e)
+            return
+        }
         state.getAndSet(Connection.Attaching(link)).link?.let { it.binder.unlinkToDeath(it, 0) }
+
         val attached =
             try {
-                binder.linkToDeath(link, 0)
                 attach(link, packageName)
             } catch (e: RemoteException) {
-                Log.w(TAG, "attaching to a dead server", e)
+                Log.w(TAG, "the server died while attaching", e)
                 false
             }
         if (!attached) {
             Log.e(TAG, "the server refused attachApplication: it is older than API 13")
-            if (transition({ it.attachingOn(link) }) { Connection.Disconnected }) binder.unlinkToDeath(link, 0)
+            if (transition({ it.attachingOn(link) }) { Connection.Disconnected }) {
+                binder.unlinkToDeath(link, 0)
+                Shizuku.deadListeners.dispatch { it.onBinderDead() }
+            }
         }
     }
 
@@ -98,18 +102,17 @@ internal object ServerConnection {
             Log.e(TAG, "bindApplication without the server's identity")
             return
         }
-        val permission =
-            reply.permission?.let { PermissionState(it.granted, it.shouldShowRationale) } ?: PermissionState.UNKNOWN
+        val permission = reply.permission ?: ClientPermission.Undecided
         if (transition({ it.attachingOn(link) }) { Connection.Ready(link, reply.server, permission) }) {
             Shizuku.receivedListeners.dispatch { it.onBinderReceived() }
         }
     }
 
     fun onPermissionResult(link: Link, requestCode: Int, data: Bundle?) {
+        if (state.get().link !== link) return
         val grant = data?.let(PermissionDecision::parse)?.grant ?: Grant.Denied
-        val permission = if (grant == Grant.Allowed) Permission.Granted else Permission.Denied
-        if (permission == Permission.Granted) updatePermission(link) { it.copy(granted = true) }
-        ShizukuPermission.listeners.dispatch { it.onPermissionResult(requestCode, permission) }
+        if (grant == Grant.Allowed) learn(link, ClientPermission.Granted)
+        ShizukuPermission.listeners.dispatch { it.onPermissionResult(requestCode, grant) }
     }
 
     private fun onDied(link: Link) {
@@ -118,8 +121,13 @@ internal object ServerConnection {
         }
     }
 
-    fun updatePermission(link: Link, change: (PermissionState) -> PermissionState) {
-        transition({ it.readyOn(link) }) { it.copy(permission = change(it.permission)) }
+    /** What the client knows of its permission, and the link that knowledge is about; null before Ready. */
+    fun permission(): Pair<Link, ClientPermission>? =
+        (state.get() as? Connection.Ready)?.let { it.link to it.permission }
+
+    /** Remembers [permission] for as long as [link] is the server. */
+    fun learn(link: Link, permission: ClientPermission) {
+        transition({ it.readyOn(link) }) { it.copy(permission = permission) }
     }
 
     /**

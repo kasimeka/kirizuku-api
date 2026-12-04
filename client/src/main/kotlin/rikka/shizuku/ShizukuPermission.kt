@@ -2,6 +2,8 @@ package rikka.shizuku
 
 import android.content.pm.PackageManager
 import android.os.Handler
+import rikka.shizuku.protocol.ClientPermission
+import rikka.shizuku.protocol.Grant
 
 /** Whether this app may use the server, and asking the user for it. */
 public object ShizukuPermission {
@@ -9,28 +11,27 @@ public object ShizukuPermission {
 
     /** Whether this app may use the server; a grant is remembered for as long as the server's binder lives. */
     @JvmStatic
-    public fun check(): Permission {
-        val (link, known) = permissionState() ?: (null to PermissionState.UNKNOWN)
-        if (known.granted) return Permission.Granted
+    public fun check(): Grant {
+        val known = ServerConnection.permission()
+        if (known?.second == ClientPermission.Granted) return Grant.Allowed
         val granted = Shizuku.call { it.checkSelfPermission() }
-        if (granted && link != null) ServerConnection.updatePermission(link) { it.copy(granted = true) }
-        return if (granted) Permission.Granted else Permission.Denied
+        if (granted) known?.let { ServerConnection.learn(it.first, ClientPermission.Granted) }
+        return if (granted) Grant.Allowed else Grant.Denied
     }
 
     /** Whether the user denied the app before, so that it should explain itself before asking again. */
     @JvmStatic
     public fun shouldShowRationale(): Boolean {
-        val (link, known) = permissionState() ?: (null to PermissionState.UNKNOWN)
-        return when {
-            known.granted -> false
-            known.shouldShowRationale -> true
-            else ->
-                Shizuku.call { it.shouldShowRequestPermissionRationale() }
-                    .also { rationale ->
-                        if (rationale && link != null) {
-                            ServerConnection.updatePermission(link) { it.copy(shouldShowRationale = true) }
-                        }
-                    }
+        val known = ServerConnection.permission()
+        return when (known?.second) {
+            ClientPermission.Granted -> false
+            ClientPermission.DeniedBefore -> true
+            ClientPermission.Undecided,
+            null -> {
+                val rationale = Shizuku.call { it.shouldShowRequestPermissionRationale() }
+                if (rationale) known?.let { ServerConnection.learn(it.first, ClientPermission.DeniedBefore) }
+                rationale
+            }
         }
     }
 
@@ -47,14 +48,11 @@ public object ShizukuPermission {
 
     /** Whether the server's process holds [permission]; a root server holds every one. */
     @JvmStatic
-    public fun checkRemote(permission: String): Permission {
-        if (Shizuku.server?.uid == ROOT_UID) return Permission.Granted
+    public fun checkRemote(permission: String): Grant {
+        if (Shizuku.server?.uid == ROOT_UID) return Grant.Allowed
         val result = Shizuku.call { it.checkPermission(permission) }
-        return if (result == PackageManager.PERMISSION_GRANTED) Permission.Granted else Permission.Denied
+        return if (result == PackageManager.PERMISSION_GRANTED) Grant.Allowed else Grant.Denied
     }
-
-    private fun permissionState(): Pair<Link, PermissionState>? =
-        (ServerConnection.current as? Connection.Ready)?.let { it.link to it.permission }
 
     private const val ROOT_UID = 0
 }

@@ -3,6 +3,7 @@ package rikka.shizuku
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.CopyOnWriteArrayList
+import rikka.shizuku.protocol.Grant
 
 public fun interface BinderReceivedListener {
     public fun onBinderReceived()
@@ -13,13 +14,8 @@ public fun interface BinderDeadListener {
 }
 
 public fun interface PermissionResultListener {
-    /** [requestCode] is the one passed to [Shizuku.requestPermission]. */
-    public fun onPermissionResult(requestCode: Int, permission: Permission)
-}
-
-public enum class Permission {
-    Granted,
-    Denied,
+    /** [requestCode] is the one passed to [ShizukuPermission.request]. */
+    public fun onPermissionResult(requestCode: Int, grant: Grant)
 }
 
 /** Whether a binder-received listener also hears of the binder that is already there. */

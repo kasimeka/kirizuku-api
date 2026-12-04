@@ -3,11 +3,13 @@ package rikka.shizuku.protocol
 import android.content.ComponentName
 import android.os.Bundle
 
+/** A user service as the server keys it: one per package and name (its tag, or its class). */
+public data class UserServiceKey(val packageName: String, val name: String)
+
 /** Which user service: an app's class, or a tag the app chose so that the class can be renamed or obfuscated. */
 public data class UserServiceId(val component: ComponentName, val tag: String?) {
-    /** Unique across the server's user services: one per package and tag (or class). */
-    val key: String
-        get() = "${component.packageName}:${tag ?: component.className}"
+    val key: UserServiceKey
+        get() = UserServiceKey(component.packageName, tag ?: component.className)
 
     internal fun putInto(bundle: Bundle) {
         bundle.putParcelable(COMPONENT, component)
@@ -42,14 +44,14 @@ public enum class UserServiceStart {
 /** addUserService's options. */
 public data class UserServiceOptions(
     val id: UserServiceId,
-    /** A different version replaces a running service of the same [id]. */
-    val versionCode: Int,
     /** The service's process is named `<package>:<suffix>`. */
     val processNameSuffix: String,
-    val debuggable: Boolean,
-    val lifetime: UserServiceLifetime,
+    /** A different version replaces a running service of the same [id]. */
+    val versionCode: Int = 1,
+    val debuggable: Boolean = false,
+    val lifetime: UserServiceLifetime = UserServiceLifetime.Daemon,
     /** Runs the service with the 32-bit app_process, where the device has one. */
-    val use32BitAppProcess: Boolean,
+    val use32BitAppProcess: Boolean = false,
 ) {
     public fun toBundle(start: UserServiceStart): Bundle =
         Bundle().apply {

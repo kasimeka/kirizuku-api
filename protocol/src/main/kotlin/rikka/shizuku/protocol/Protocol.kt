@@ -38,6 +38,24 @@ public object PermissionFlags {
     public const val ALLOWED: Int = 1 shl 1
     public const val DENIED: Int = 1 shl 2
     public const val MASK_PERMISSION: Int = ALLOWED or DENIED
+
+    /** The decision [flags] hold, or null when they hold none. */
+    @JvmStatic
+    public fun grantOf(flags: Int): Grant? =
+        when {
+            flags and ALLOWED != 0 -> Grant.Allowed
+            flags and DENIED != 0 -> Grant.Denied
+            else -> null
+        }
+
+    /** The flags that hold [grant]; null holds none. */
+    @JvmStatic
+    public fun flagsOf(grant: Grant?): Int =
+        when (grant) {
+            Grant.Allowed -> ALLOWED
+            Grant.Denied -> DENIED
+            null -> 0
+        }
 }
 
 /** How the server hands its binder to an app: a call on the app's own content provider. */

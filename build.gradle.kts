@@ -6,7 +6,7 @@ plugins {
     id("com.android.library") apply false
 }
 
-// The settings every slice shares: SDK levels, strict Kotlin and lint. Kept in sync with flake.nix.
+// The settings every slice shares: SDK levels, strict Kotlin and lint. flake.nix provides these SDK versions.
 subprojects {
     group = "kirizuku.api"
 
@@ -15,7 +15,6 @@ subprojects {
             namespace = "kirizuku.api.${project.name}"
             compileSdk = 37
             buildToolsVersion = "36.0.0"
-            ndkVersion = "29.0.14206865"
             defaultConfig {
                 minSdk = 24
             }
@@ -24,7 +23,6 @@ subprojects {
                 abortOnError = true
                 checkAllWarnings = true
                 checkReleaseBuilds = true
-                checkDependencies = false
                 explainIssues = true
                 disable +=
                     setOf(
@@ -49,7 +47,7 @@ subprojects {
 
 // detekt (the dev shell's, configured by detekt.yml) over every Kotlin source and build script; any finding fails
 // `check`.
-val slices = listOf("protocol", "client", "provider")
+val slices = subprojects.map { it.name }
 val detektSources =
     slices.flatMap { listOf("$it/src", "$it/build.gradle.kts") } +
         listOf("build.gradle.kts", "settings.gradle.kts", "scripts/dependency-analysis.init.gradle.kts")

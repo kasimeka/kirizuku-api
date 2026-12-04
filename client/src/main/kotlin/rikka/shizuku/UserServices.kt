@@ -5,16 +5,14 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.RemoteException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.atomic.AtomicBoolean
 import moe.shizuku.server.IShizukuServiceConnection
 import rikka.shizuku.protocol.UserServiceId
+import rikka.shizuku.protocol.UserServiceKey
 import rikka.shizuku.protocol.UserServiceOptions
 import rikka.shizuku.protocol.UserServiceRemoval
 import rikka.shizuku.protocol.UserServiceRemoveRequest
 import rikka.shizuku.protocol.UserServiceStart
 
-/** What [UserServices.peek] found. */
 public sealed interface UserServicePeek {
     public data class Running(val versionCode: Int) : UserServicePeek
 
@@ -34,27 +32,24 @@ public object UserServices {
     /** Starts the service when it is not running, and connects [connection] to it. */
     @JvmStatic
     public fun bind(options: UserServiceOptions, connection: ServiceConnection) {
-        val remote = ServiceConnections.of(options.id).also { it.add(connection) }
+        val remote = ServiceConnections.connect(options.id, connection)
         Shizuku.call { it.addUserService(remote, options.toBundle(UserServiceStart.Start)) }
     }
 
     /** Connects [connection] to the service only if it is already running. */
     @JvmStatic
     public fun peek(options: UserServiceOptions, connection: ServiceConnection): UserServicePeek {
-        val remote = ServiceConnections.of(options.id).also { it.add(connection) }
+        val remote = ServiceConnections.connect(options.id, connection)
         val versionCode = Shizuku.call { it.addUserService(remote, options.toBundle(UserServiceStart.PeekOnly)) }
-        return if (versionCode >= 0) UserServicePeek.Running(versionCode) else UserServicePeek.NotRunning
+        return if (versionCode == NOT_RUNNING) UserServicePeek.NotRunning else UserServicePeek.Running(versionCode)
     }
 
     /** Disconnects every connection to the service; the service keeps running. */
     @JvmStatic
     public fun unbind(id: UserServiceId) {
-        val remote = ServiceConnections.remove(id) ?: return
-        remote.clear()
-        // Servers before 13.4 cannot drop one connection, and keep calling it; clearing it above covers those.
-        val server = Shizuku.requireServer()
-        val dropsConnections =
-            server.version > UNBIND_VERSION || server.version == UNBIND_VERSION && server.patchVersion >= UNBIND_PATCH
+        // Servers before 13.4 cannot drop one connection and keep calling it; clearing it locally covers those.
+        val dropsConnections = Shizuku.requireServer().atLeast(UNBIND_VERSION, UNBIND_PATCH)
+        val remote = ServiceConnections.disconnect(id) ?: return
         if (dropsConnections) {
             Shizuku.call {
                 it.removeUserService(remote, UserServiceRemoveRequest(id, UserServiceRemoval.Disconnect).toBundle())
@@ -68,59 +63,98 @@ public object UserServices {
         Shizuku.call { it.removeUserService(null, UserServiceRemoveRequest(id, UserServiceRemoval.Stop).toBundle()) }
     }
 
+    /** What a v13 server answers a peek with when the service is not running. */
+    private const val NOT_RUNNING = -1
     private const val UNBIND_VERSION = 13
     private const val UNBIND_PATCH = 4
 }
 
 /** One remote connection per service, shared by the app's [ServiceConnection]s to it. */
 private object ServiceConnections {
-    private val byKey = ConcurrentHashMap<String, RemoteServiceConnection>()
+    private val byKey = ConcurrentHashMap<UserServiceKey, RemoteServiceConnection>()
 
-    fun of(id: UserServiceId): RemoteServiceConnection =
-        byKey.computeIfAbsent(id.key) { RemoteServiceConnection(id.component) { remove(id, it) } }
+    /** Adds [connection] to the service's live remote connection, made anew when there is none or it died. */
+    fun connect(id: UserServiceId, connection: ServiceConnection): RemoteServiceConnection =
+        checkNotNull(
+            byKey.compute(id.key) { _, existing ->
+                existing?.takeIf { it.add(connection) }
+                    ?: RemoteServiceConnection(id.component) { byKey.remove(id.key, it) }.also { it.add(connection) }
+            }
+        )
 
-    fun remove(id: UserServiceId): RemoteServiceConnection? = byKey.remove(id.key)
-
-    private fun remove(id: UserServiceId, connection: RemoteServiceConnection) {
-        byKey.remove(id.key, connection)
-    }
+    /** Takes the service's remote connection out of use, and drops the app's connections from it. */
+    fun disconnect(id: UserServiceId): RemoteServiceConnection? = byKey.remove(id.key)?.also { it.close() }
 }
 
 /** The server's callbacks for one service, passed on to the app's connections on the main thread. */
 private class RemoteServiceConnection(
     private val component: ComponentName,
-    private val onDead: (RemoteServiceConnection) -> Unit,
+    private val onClosed: (RemoteServiceConnection) -> Unit,
 ) : IShizukuServiceConnection.Stub() {
-    private val connections = CopyOnWriteArraySet<ServiceConnection>()
-    private val dead = AtomicBoolean(false)
+    private sealed interface State {
+        data object Waiting : State
 
-    // Held so that the death link below stays: the link goes with the last reference to the binder.
-    @Volatile private var service: IBinder? = null
+        /** The binder is held so that its death link stays: the link goes with the last reference to the binder. */
+        data class Connected(val service: IBinder, val death: IBinder.DeathRecipient) : State
 
-    fun add(connection: ServiceConnection) {
-        connections += connection
+        data object Closed : State
     }
 
-    fun clear() = connections.clear()
+    // Guarded by this; the app's connections are only called outside it, on the main thread.
+    private var state: State = State.Waiting
+    private val connections = mutableSetOf<ServiceConnection>()
+
+    /** Adds [connection]; false once closed, when it must go to a new remote connection instead. */
+    @Synchronized
+    fun add(connection: ServiceConnection): Boolean {
+        if (state == State.Closed) return false
+        connections += connection
+        return true
+    }
+
+    /** Stops passing anything on; the app's connections hear nothing more. */
+    fun close() {
+        val previous = synchronized(this) { state.also { closeLocked() } }
+        (previous as? State.Connected)?.let { it.service.unlinkToDeath(it.death, 0) }
+    }
 
     override fun connected(service: IBinder?) {
         service ?: return
-        this.service = service
-        deliver(null) { connections.forEach { it.onServiceConnected(component, service) } }
+        val death = IBinder.DeathRecipient { onServiceDied(service) }
+        val (previous, notify) =
+            synchronized(this) {
+                val previous = state
+                if (previous == State.Closed) return
+                state = State.Connected(service, death)
+                previous to connections.toList()
+            }
+        (previous as? State.Connected)?.let { it.service.unlinkToDeath(it.death, 0) }
         try {
-            service.linkToDeath(::died, 0)
+            service.linkToDeath(death, 0)
         } catch (_: RemoteException) {
-            died()
+            onServiceDied(service)
+            return
         }
+        deliver(null) { notify.forEach { it.onServiceConnected(component, service) } }
     }
 
-    override fun died() {
-        if (dead.getAndSet(true)) return
-        service = null
-        onDead(this)
-        deliver(null) {
-            connections.forEach { it.onServiceDisconnected(component) }
-            connections.clear()
-        }
+    override fun died() = disconnect { true }
+
+    /** Only the death of the binder that is connected now: an earlier one's is old news. */
+    private fun onServiceDied(service: IBinder) = disconnect { it is State.Connected && it.service === service }
+
+    private fun disconnect(applies: (State) -> Boolean) {
+        val notify =
+            synchronized(this) {
+                if (state == State.Closed || !applies(state)) return
+                connections.toList().also { closeLocked() }
+            }
+        onClosed(this)
+        deliver(null) { notify.forEach { it.onServiceDisconnected(component) } }
+    }
+
+    private fun closeLocked() {
+        state = State.Closed
+        connections.clear()
     }
 }

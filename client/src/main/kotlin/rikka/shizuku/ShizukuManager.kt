@@ -1,18 +1,19 @@
 package rikka.shizuku
 
-import android.os.Bundle
 import android.os.IBinder
+import rikka.shizuku.protocol.Grant
 import rikka.shizuku.protocol.PermissionDecision
+import rikka.shizuku.protocol.PermissionFlags
+import rikka.shizuku.protocol.UserServiceAttach
 
 /** The calls only the manager may make; the server refuses them from anyone else. */
 public object ShizukuManager {
-    /** Stops the server. */
     @JvmStatic public fun exit(): Unit = Shizuku.call { it.exit() }
 
-    /** Hands a started user service's binder to the server, with the token it was started with. */
+    /** Hands a started user service's binder to the server, with the token the server started it with. */
     @JvmStatic
-    public fun attachUserService(binder: IBinder, options: Bundle): Unit = Shizuku.call {
-        it.attachUserService(binder, options)
+    public fun attachUserService(binder: IBinder, attach: UserServiceAttach): Unit = Shizuku.call {
+        it.attachUserService(binder, attach.toBundle())
     }
 
     /** The user's answer to a permission request the server forwarded. */
@@ -26,12 +27,16 @@ public object ShizukuManager {
         it.dispatchPermissionConfirmationResult(requestUid, requestPid, requestCode, decision.toBundle())
     }
 
-    /** The [rikka.shizuku.protocol.PermissionFlags] of [uid] within [mask]. */
-    @JvmStatic public fun getFlagsForUid(uid: Int, mask: Int): Int = Shizuku.call { it.getFlagsForUid(uid, mask) }
-
-    /** Sets the [rikka.shizuku.protocol.PermissionFlags] of [uid] within [mask]. */
+    /** The decision the server keeps for [uid], or null when there is none. */
     @JvmStatic
-    public fun updateFlagsForUid(uid: Int, mask: Int, value: Int): Unit = Shizuku.call {
-        it.updateFlagsForUid(uid, mask, value)
+    public fun storedGrant(uid: Int): Grant? {
+        val flags = Shizuku.call { it.getFlagsForUid(uid, PermissionFlags.MASK_PERMISSION) }
+        return PermissionFlags.grantOf(flags)
+    }
+
+    /** Keeps [grant] for [uid]; null forgets the decision, so that the app is asked again. */
+    @JvmStatic
+    public fun setStoredGrant(uid: Int, grant: Grant?): Unit = Shizuku.call {
+        it.updateFlagsForUid(uid, PermissionFlags.MASK_PERMISSION, PermissionFlags.flagsOf(grant))
     }
 }

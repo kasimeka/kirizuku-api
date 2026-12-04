@@ -13,7 +13,8 @@ public class ShizukuCallException(cause: RemoteException) : RuntimeException(cau
  * The client side of a Shizuku server, API 13 or later.
  *
  * The server's binder arrives through ShizukuProvider (or [onBinderReceived]); the client attaches to it, and the
- * server answers with who it is and whether the app may use it. Until then [server] is null and [pingBinder] false.
+ * server answers with who it is and whether the app may use it. Until it answers, [server] is null and [pingBinder]
+ * false; calls made before any binder arrives throw IllegalStateException.
  */
 public object Shizuku {
     internal val receivedListeners = Listeners<BinderReceivedListener>()
@@ -43,7 +44,7 @@ public object Shizuku {
 
     /**
      * Calls [listener] on [handler] (the main thread when null) whenever a server answers the attach: again after the
-     * server restarts, for instance. Server calls throw until then.
+     * server restarts, for instance.
      */
     @JvmStatic
     @JvmOverloads
@@ -52,17 +53,20 @@ public object Shizuku {
         delivery: Delivery = Delivery.FutureOnly,
         handler: Handler? = null,
     ) {
-        receivedListeners.add(listener, handler)
+        // Checked before adding, so an answer that lands in between is missed rather than delivered twice.
         if (delivery == Delivery.IncludeCurrent && ServerConnection.current is Connection.Ready) {
             deliver(handler) { listener.onBinderReceived() }
         }
+        receivedListeners.add(listener, handler)
     }
 
     @JvmStatic
     public fun removeBinderReceivedListener(listener: BinderReceivedListener): Boolean =
         receivedListeners.remove(listener)
 
-    /** Calls [listener] on [handler] (the main thread when null) when the server's binder dies. */
+    /**
+     * Calls [listener] on [handler] (the main thread when null) when the server's binder dies or refuses the attach.
+     */
     @JvmStatic
     @JvmOverloads
     public fun addBinderDeadListener(listener: BinderDeadListener, handler: Handler? = null): Unit =

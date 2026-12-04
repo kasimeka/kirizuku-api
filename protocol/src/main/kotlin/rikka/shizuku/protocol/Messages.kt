@@ -7,7 +7,11 @@ public sealed interface ClientApi {
     /** API 11 and 12 clients: attached with [Transactions.ATTACH_APPLICATION_V11], which carries no version. */
     public data object Legacy : ClientApi
 
-    public data class Versioned(val version: Int) : ClientApi
+    public data class Versioned(val version: Int) : ClientApi {
+        init {
+            require(version >= 0) { "API version $version" }
+        }
+    }
 
     /**
      * Whether the client is API 13 or later: it sends its own flags inside transactRemote, and reads a user service's
@@ -38,17 +42,27 @@ public data class AttachRequest(val packageName: String, val api: ClientApi) {
         public fun parse(bundle: Bundle): AttachRequest? {
             val packageName = bundle.getString(PACKAGE_NAME) ?: return null
             val version = bundle.getInt(API_VERSION, LEGACY_API_VERSION)
-            val api = if (version == LEGACY_API_VERSION) ClientApi.Legacy else ClientApi.Versioned(version)
+            val api = if (version < 0) ClientApi.Legacy else ClientApi.Versioned(version)
             return AttachRequest(packageName, api)
         }
     }
 }
 
-/** Who the server is, as bindApplication tells a client. */
-public data class ServerInfo(val uid: Int, val version: Int, val patchVersion: Int, val seLinuxContext: String?)
+/** Who the server is, as bindApplication tells a client; servers before 13.1 send no [patchVersion]. */
+public data class ServerInfo(val uid: Int, val version: Int, val patchVersion: Int?, val seLinuxContext: String?) {
+    /** Whether the server is [version].[patch] or later. */
+    public fun atLeast(version: Int, patch: Int): Boolean =
+        this.version > version || this.version == version && (patchVersion ?: 0) >= patch
+}
 
 /** What a client may do, as bindApplication tells it; the manager is told nothing. */
-public data class ClientPermission(val granted: Boolean, val shouldShowRationale: Boolean)
+public enum class ClientPermission {
+    Granted,
+
+    /** The user denied it before, so the app should explain itself before asking again. */
+    DeniedBefore,
+    Undecided,
+}
 
 /** bindApplication's data: the server's answer to attachApplication. */
 public data class BindReply(val server: ServerInfo, val permission: ClientPermission?) {
@@ -56,11 +70,11 @@ public data class BindReply(val server: ServerInfo, val permission: ClientPermis
         Bundle().apply {
             putInt(UID, server.uid)
             putInt(VERSION, server.version)
-            putInt(PATCH_VERSION, server.patchVersion)
+            server.patchVersion?.let { putInt(PATCH_VERSION, it) }
             putString(SE_CONTEXT, server.seLinuxContext)
             permission?.let {
-                putBoolean(PERMISSION_GRANTED, it.granted)
-                putBoolean(SHOULD_SHOW_RATIONALE, it.shouldShowRationale)
+                putBoolean(PERMISSION_GRANTED, it == ClientPermission.Granted)
+                putBoolean(SHOULD_SHOW_RATIONALE, it == ClientPermission.DeniedBefore)
             }
         }
 
@@ -79,14 +93,15 @@ public data class BindReply(val server: ServerInfo, val permission: ClientPermis
                 ServerInfo(
                     uid = bundle.getInt(UID),
                     version = bundle.getInt(VERSION),
-                    patchVersion = bundle.getInt(PATCH_VERSION, -1),
+                    patchVersion = if (bundle.containsKey(PATCH_VERSION)) bundle.getInt(PATCH_VERSION) else null,
                     seLinuxContext = bundle.getString(SE_CONTEXT),
                 )
             val permission =
-                if (bundle.containsKey(PERMISSION_GRANTED)) {
-                    ClientPermission(bundle.getBoolean(PERMISSION_GRANTED), bundle.getBoolean(SHOULD_SHOW_RATIONALE))
-                } else {
-                    null
+                when {
+                    !bundle.containsKey(PERMISSION_GRANTED) -> null
+                    bundle.getBoolean(PERMISSION_GRANTED) -> ClientPermission.Granted
+                    bundle.getBoolean(SHOULD_SHOW_RATIONALE) -> ClientPermission.DeniedBefore
+                    else -> ClientPermission.Undecided
                 }
             return BindReply(server, permission)
         }
