@@ -1,0 +1,35 @@
+---
+Language: Cpp
+BasedOnStyle: Microsoft
+Standard: Latest
+ColumnLimit: 120
+IndentWidth: 4
+AccessModifierOffset: -2
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterCaseLabel: true
+  AfterClass: true
+  AfterControlStatement: Always
+  AfterEnum: true
+  AfterFunction: true
+  AfterNamespace: true
+  AfterStruct: true
+  AfterUnion: true
+  AfterExternBlock: false
+  BeforeCatch: true
+  BeforeElse: true
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+  SplitEmptyNamespace: true
+IndentExternBlock: NoIndent
+AllowShortFunctionsOnASingleLine: None
+AllowShortLambdasOnASingleLine: All
+IndentCaseLabels: false
+NamespaceIndentation: None
+PointerAlignment: Left
+BreakTemplateDeclarations: Yes
+# Order matters: the Windows SDK stand-ins (src/port/*/sdk) must come before the headers that build on them.
+SortIncludes: Never
+IncludeBlocks: Preserve

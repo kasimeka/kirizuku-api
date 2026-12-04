@@ -1,0 +1,44 @@
+# Every rule runs (gradle detekt passes --all-rules); only the exclusions below are off. The ktlint `formatting`
+# rule set is a plugin that is never loaded: ktfmt owns formatting.
+build:
+  maxIssues: 0
+
+config:
+  validation: true
+  warningsAsErrors: true
+
+complexity:
+  CyclomaticComplexMethod:
+    # An exhaustive when mapping each case to one expression is a table, not branching logic.
+    ignoreSimpleWhenEntries: true
+  TooManyFunctions:
+    # Private helpers name the steps of one class's job; what a class offers others is what is counted.
+    ignorePrivate: true
+    ignoreOverridden: true
+  # A line count is no measure of a function: a form or a table laid out one item per line is long and plain.
+  LongMethod:
+    active: false
+
+comments:
+  # They force KDoc on public declarations: comment slop that restates the names.
+  UndocumentedPublicClass:
+    active: false
+  UndocumentedPublicFunction:
+    active: false
+  UndocumentedPublicProperty:
+    active: false
+  OutdatedDocumentation:
+    active: false
+
+style:
+  # ktfmt owns formatting and line length.
+  MaxLineLength:
+    active: false
+  ReturnCount:
+    # Guard clauses are the early exits the house style asks for.
+    excludeGuardClauses: true
+  MagicNumber:
+    # A number given a name by its val, enum entry or named argument is not magic.
+    ignorePropertyDeclaration: true
+    ignoreLocalVariableDeclaration: true
+    ignoreEnums: true

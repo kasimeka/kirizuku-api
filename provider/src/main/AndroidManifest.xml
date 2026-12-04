@@ -2,9 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- What makes the app a client: the server hands its binder to every app that asks for this. -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
-    <application tools:ignore="AllowBackup,GoogleAppIndexingWarning">
+    <!-- Guards the broadcast that shares the binder between the app's processes, so no other app can send one.
+         Before Android 13 a receiver cannot be registered as not exported, and this is what stands in for that.
+         Lint cannot see that the placeholder is the app's package, which the convention asks for. -->
+    <permission
+        android:name="${applicationId}.permission.SHIZUKU_BINDER_RECEIVED"
+        android:protectionLevel="signature"
+        tools:ignore="PermissionNamingConvention" />
+    <uses-permission android:name="${applicationId}.permission.SHIZUKU_BINDER_RECEIVED" />
+
+    <application>
         <meta-data
             android:name="moe.shizuku.client.V3_SUPPORT"
             android:value="true" />
