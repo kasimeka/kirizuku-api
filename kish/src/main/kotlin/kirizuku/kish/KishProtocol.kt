@@ -131,22 +131,21 @@ internal fun shellArguments(args: List<String>, ttys: Ttys): List<String> =
  */
 private val INTERACTIVE =
     """
-        rc=/data/local/tmp/.kishrc
-        cat > "${'$'}rc.${'$'}${'$'}" <<'EOF'
-        . /system/etc/mkshrc
-        e=${'$'}(printf '') d=${'$'}(printf '') name=${'$'}(id -un)
-        if (( USER_ID )); then sign='${'$'}' colour=32; else sign='#' colour=31; fi
-        PS1="${'$'}d
-    ${'$'}d${'$'}e[1;${'$'}{colour}m${'$'}d${'$'}name@${'$'}HOSTNAME${'$'}d${'$'}e[0m${'$'}d:${'$'}d${'$'}e[1;34m${'$'}d\${'$'}{PWD:-?}${'$'}d${'$'}e[0m${'$'}d\${'$'}{|
-        	local x=\${'$'}?
-        	(( x )) && REPLY=" ${'$'}d${'$'}e[31m${'$'}d\${'$'}x${'$'}d${'$'}e[0m${'$'}d"
-        	return \${'$'}x
-        } ${'$'}sign "
-        alias ls='ls --color=auto' grep='grep --color=auto' ll='ls -lAh --color=auto'
-        unset e d name sign colour
-        EOF
-        mv -f "${'$'}rc.${'$'}${'$'}" "${'$'}rc"
-        ENV=${'$'}rc exec /system/bin/sh -i
+    rc=/data/local/tmp/.kishrc
+    cat > "${'$'}rc.${'$'}${'$'}" <<'EOF'
+    . /system/etc/mkshrc
+    e=${'$'}(printf '\033') d=${'$'}(printf '\001') r=${'$'}(printf '\r') name=${'$'}(id -un)
+    if (( USER_ID )); then sign='${'$'}' colour=32; else sign='#' colour=31; fi
+    PS1="${'$'}d${'$'}r${'$'}d${'$'}e[1;${'$'}{colour}m${'$'}d${'$'}name@${'$'}HOSTNAME${'$'}d${'$'}e[0m${'$'}d:${'$'}d${'$'}e[1;34m${'$'}d\${'$'}{PWD:-?}${'$'}d${'$'}e[0m${'$'}d\${'$'}{|
+    	local x=\${'$'}?
+    	(( x )) && REPLY=\" ${'$'}d${'$'}e[31m${'$'}d\${'$'}x${'$'}d${'$'}e[0m${'$'}d\"
+    	return \${'$'}x
+    } ${'$'}sign "
+    alias ls='ls --color=auto' grep='grep --color=auto' ll='ls -lAh --color=auto'
+    unset e d r name sign colour
+    EOF
+    mv -f "${'$'}rc.${'$'}${'$'}" "${'$'}rc"
+    ENV=${'$'}rc exec /system/bin/sh -i
     """
         .trimIndent()
 
