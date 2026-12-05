@@ -72,6 +72,7 @@ linters below.
 nix develop
 gradle assembleRelease
 scripts/check.sh    # every check, in the dev shell; run it before pushing
+gradle connectedAndroidTest    # the tests that need a device (Parcel, class loading); set ANDROID_SERIAL
 ```
 
 `scripts/check.sh` runs:
@@ -85,7 +86,7 @@ scripts/check.sh    # every check, in the dev shell; run it before pushing
 
 Kotlin warnings are errors and explicit API mode is on. Every dependency is pinned by its checksum in
 `gradle/verification-metadata.xml`; after changing one, refresh it with
-`gradle --write-verification-metadata sha256 assembleRelease check`.
+`gradle --write-verification-metadata sha256 assembleRelease check connectedAndroidTest`.
 
 ## Licence
 

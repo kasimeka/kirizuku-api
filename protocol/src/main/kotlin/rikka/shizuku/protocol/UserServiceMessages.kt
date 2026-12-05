@@ -2,6 +2,7 @@ package rikka.shizuku.protocol
 
 import android.content.ComponentName
 import android.os.Bundle
+import android.os.IBinder
 
 /** A user service as the server keys it: one per package and name (its tag, or its class). */
 public data class UserServiceKey(val packageName: String, val name: String)
@@ -137,5 +138,18 @@ public data class UserServiceAttach(val token: String) {
         private const val TOKEN = "shizuku:user-service-arg-token"
 
         public fun parse(bundle: Bundle): UserServiceAttach? = bundle.getString(TOKEN)?.let(::UserServiceAttach)
+    }
+}
+
+/** What a started user service's process hands the manager: its binder, and the token of the record it is for. */
+public class UserServiceHandover(public val binder: IBinder, public val attach: UserServiceAttach) {
+    public fun toBundle(): Bundle = deliveryBundle(binder).apply { putAll(attach.toBundle()) }
+
+    public companion object {
+        public fun parse(bundle: Bundle): UserServiceHandover? {
+            // The binder is read first: see deliveredBinder.
+            val binder = bundle.deliveredBinder() ?: return null
+            return UserServiceAttach.parse(bundle)?.let { UserServiceHandover(binder, it) }
+        }
     }
 }

@@ -6,7 +6,10 @@ import android.os.Bundle
 import android.os.IBinder
 import moe.shizuku.api.BinderContainer
 
-/** The binder a [BinderContainer] under [BinderDelivery.EXTRA_BINDER] carries, if any. */
+/**
+ * The binder a [BinderContainer] under [BinderDelivery.EXTRA_BINDER] carries, if any. Call it before any other read of
+ * a received Bundle: the first read unparcels every entry with the class loader set at that moment.
+ */
 public fun Bundle.deliveredBinder(): IBinder? {
     classLoader = BinderContainer::class.java.classLoader
     return parcelable(BinderDelivery.EXTRA_BINDER, BinderContainer::class.java)?.binder

@@ -1,10 +1,9 @@
 package rikka.shizuku
 
-import android.os.IBinder
 import rikka.shizuku.protocol.Grant
 import rikka.shizuku.protocol.PermissionDecision
 import rikka.shizuku.protocol.PermissionFlags
-import rikka.shizuku.protocol.UserServiceAttach
+import rikka.shizuku.protocol.UserServiceHandover
 
 /** The calls only the manager may make; the server refuses them from anyone else. */
 public object ShizukuManager {
@@ -12,8 +11,8 @@ public object ShizukuManager {
 
     /** Hands a started user service's binder to the server, with the token the server started it with. */
     @JvmStatic
-    public fun attachUserService(binder: IBinder, attach: UserServiceAttach): Unit = Shizuku.call {
-        it.attachUserService(binder, attach.toBundle())
+    public fun attachUserService(handover: UserServiceHandover): Unit = Shizuku.call {
+        it.attachUserService(handover.binder, handover.attach.toBundle())
     }
 
     /** The user's answer to a permission request the server forwarded. */
