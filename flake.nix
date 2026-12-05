@@ -23,7 +23,7 @@
             config.allowUnfree = true;
           };
 
-          # Keep JDK/Android SDK/CMake/NDK versions in sync with build.gradle.kts and rish/build.gradle.kts.
+          # Keep JDK/Android SDK/CMake/NDK versions in sync with build.gradle.kts and kish/build.gradle.kts.
           jdk = pkgs.temurin-bin-21;
 
           androidEnv = pkgs.callPackage "${pkgs.path}/pkgs/development/mobile/androidenv" {

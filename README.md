@@ -64,8 +64,7 @@ The shell's environment and working directory:
 
 ## Building
 
-The toolchain comes from the Nix dev shell (the same `flake.lock` as
-[gta2-re-android](https://github.com/kasimeka/gta2-re-android)): JDK 21, Gradle 9, Android SDK 37, NDK 29, and the
+`flake.nix` pins the toolchain: JDK 21, Gradle 9, Android SDK 37 with build-tools 36, NDK 29, CMake 3.22, and the
 linters below.
 
 ```bash
