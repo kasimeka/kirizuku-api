@@ -75,6 +75,19 @@ public object Shizuku {
     @JvmStatic
     public fun removeBinderDeadListener(listener: BinderDeadListener): Boolean = deadListeners.remove(listener)
 
+    /**
+     * Starts [command] on the server, as its uid, with [environment] (`NAME=value` entries; the server's own when null)
+     * in [directory] (the server's when null).
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun newProcess(
+        command: List<String>,
+        environment: List<String>? = null,
+        directory: String? = null,
+    ): RemoteProcess =
+        RemoteProcess(call { it.newProcess(command.toTypedArray(), environment?.toTypedArray(), directory) })
+
     /** The service of the attaching or attached server; throws before any binder is received. */
     internal fun requireService(): IShizukuService =
         checkNotNull(ServerConnection.current.link) { "the server's binder has not been received" }.service
