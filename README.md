@@ -1,12 +1,13 @@
 # kirizuku-api
 
 The API of [kirizuku](https://github.com/kasimeka/kirizuku), a Shizuku manager: the library apps use to call Android's
-system services with shell (adb) or root identity, the server half that kirizuku embeds, and kish, a shell with that
+system services with shell (adb) identity, the server half that kirizuku embeds, and kish, a shell with that
 identity for any terminal app.
 
 It is a Kotlin rewrite of [Shizuku-API](https://github.com/RikkaApps/Shizuku-API). On the wire it is Shizuku: apps built
 against any upstream Shizuku-API from 11 on work with kirizuku's server, and this library works with upstream Shizuku
-servers from API 13 on. The source API is its own. Sui, the root-only Magisk backend, is not supported.
+servers from API 13 on. The source API is its own. The server runs as shell (uid 2000), never as root or
+system, and Sui is not supported.
 
 ## Slices
 
@@ -30,7 +31,7 @@ Each is a Gradle module; kirizuku depends on them as `kirizuku.api:<slice>`.
 Shizuku.addBinderReceivedListener({
     if (ShizukuPermission.check() == Grant.Allowed) {
         val packages = IPackageManager.Stub.asInterface(ShizukuBinderWrapper(SystemServices.get("package")!!))
-        // packages' calls are made by the server, as shell or root
+        // packages' calls are made by the server, as shell
     } else {
         ShizukuPermission.request(REQUEST_CODE)
     }
@@ -55,8 +56,7 @@ the window size followed; its exit code is the shell's (128 plus the signal when
 
 The shell's environment and working directory:
 
-- Under root, the client's environment is kept.
-- Under adb it is adapted, since a terminal app's paths are private to it: the system's `PATH` goes first,
+- The client's environment is adapted, since a terminal app's paths are private to it: the system's `PATH` goes first,
   `LD_PRELOAD` goes, and an unreachable `HOME` or `TMPDIR` becomes `/data/local/tmp`.
 - `KISH_PRESERVE_ENV=1` keeps the client's environment as it is, and `0` uses the server's. Upstream's
   `RISH_PRESERVE_ENV` is read the same way.

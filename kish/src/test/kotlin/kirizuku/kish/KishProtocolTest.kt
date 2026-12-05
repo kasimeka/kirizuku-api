@@ -7,8 +7,7 @@ import org.junit.Test
 
 class KishProtocolTest {
     private val termuxHome = "/data/data/com.termux/files/home"
-    private val adb = ServerSide(isRoot = false, path = "/system/bin") { !it.startsWith("/data/data/") }
-    private val root = adb.copy(isRoot = true)
+    private val adb = ServerSide(path = "/system/bin") { !it.startsWith("/data/data/") }
     private val termux =
         listOf("PATH=/data/data/com.termux/files/usr/bin", "LD_PRELOAD=libtermux-exec.so", "HOME=$termuxHome", "LANG=C")
 
@@ -37,14 +36,9 @@ class KishProtocolTest {
     }
 
     @Test
-    fun rootKeepsTheEnvironmentAsItIs() {
-        assertEquals(termux, shellSetup(termux, "/sdcard", root).environment)
-    }
-
-    @Test
     fun preserveEnvOverridesTheDefault() {
         assertEquals(termux + "KISH_PRESERVE_ENV=1", shellSetup(termux + "KISH_PRESERVE_ENV=1", null, adb).environment)
-        assertNull(shellSetup(termux + "RISH_PRESERVE_ENV=0", null, root).environment)
+        assertNull(shellSetup(termux + "RISH_PRESERVE_ENV=0", null, adb).environment)
     }
 
     @Test

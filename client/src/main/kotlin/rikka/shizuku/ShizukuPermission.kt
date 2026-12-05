@@ -46,13 +46,10 @@ public object ShizukuPermission {
 
     @JvmStatic public fun removeResultListener(listener: PermissionResultListener): Boolean = listeners.remove(listener)
 
-    /** Whether the server's process holds [permission]; a root server holds every one. */
+    /** Whether the server's process holds [permission]. */
     @JvmStatic
     public fun checkRemote(permission: String): Grant {
-        if (Shizuku.server?.uid == ROOT_UID) return Grant.Allowed
         val result = Shizuku.call { it.checkPermission(permission) }
         return if (result == PackageManager.PERMISSION_GRANTED) Grant.Allowed else Grant.Denied
     }
-
-    private const val ROOT_UID = 0
 }

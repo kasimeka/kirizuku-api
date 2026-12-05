@@ -6,6 +6,6 @@ interface IShizukuApplication {
 
     oneway void dispatchRequestPermissionResult(int requestCode, in Bundle data) = 2;
 
-    // Sui only
+    // Upstream Sui only
     void showPermissionConfirmation(int requestUid, int requestPid, in String requestPackageName, int requestCode) = 10000;
 }

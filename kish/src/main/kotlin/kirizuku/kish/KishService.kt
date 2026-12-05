@@ -4,7 +4,6 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
-import android.system.Os
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import rikka.shizuku.protocol.Protocol
@@ -18,7 +17,7 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
 
     private val shells = ConcurrentHashMap<Owner, KishHost>()
     private val server =
-        ServerSide(isRoot = Os.getuid() == 0, path = System.getenv("PATH")) {
+        ServerSide(path = System.getenv("PATH")) {
             File(it).run { isDirectory && canExecute() }
         }
 

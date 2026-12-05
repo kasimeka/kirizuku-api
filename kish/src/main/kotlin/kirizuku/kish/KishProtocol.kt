@@ -53,16 +53,16 @@ internal sealed interface WorkingDir {
 }
 
 /** What [shellSetup] needs to know of the server. */
-internal data class ServerSide(val isRoot: Boolean, val path: String?, val canEnter: (String) -> Boolean)
+internal data class ServerSide(val path: String?, val canEnter: (String) -> Boolean)
 
 /** Where a shell starts when the client's directory is not the server's to enter: a terminal app's, under adb. */
 internal const val FALLBACK_DIR = "/data/local/tmp"
 
 /**
- * The shell's setup. KISH_PRESERVE_ENV=1 keeps the client's environment as it is, and 0 takes the server's. Unset, root
- * keeps the client's, and adb adapts it: a terminal app's PATH, LD_PRELOAD, HOME and TMPDIR point into the app's
- * private files, which the shell user cannot read, so the system's PATH goes first, LD_PRELOAD goes, and an unreachable
- * HOME or TMPDIR becomes [FALLBACK_DIR]. Upstream rish's RISH_PRESERVE_ENV is read the same way.
+ * The shell's setup. KISH_PRESERVE_ENV=1 keeps the client's environment as it is, and 0 takes the server's. Unset, it
+ * is adapted: a terminal app's PATH, LD_PRELOAD, HOME and TMPDIR point into the app's private files, which the server's
+ * user cannot read, so the system's PATH goes first, LD_PRELOAD goes, and an unreachable HOME or TMPDIR becomes
+ * [FALLBACK_DIR]. Upstream rish's RISH_PRESERVE_ENV is read the same way.
  */
 internal fun shellSetup(clientEnvironment: List<String>, clientDir: String?, server: ServerSide): ShellSetup {
     val preserve =
@@ -74,7 +74,7 @@ internal fun shellSetup(clientEnvironment: List<String>, clientDir: String?, ser
                 "RISH_PRESERVE_ENV=0" -> Preserve.ServerOwn
                 else -> null
             }
-        } ?: if (server.isRoot) Preserve.Verbatim else Preserve.Adapted
+        } ?: Preserve.Adapted
     val environment =
         when (preserve) {
             Preserve.Verbatim -> clientEnvironment
@@ -131,21 +131,20 @@ internal fun shellArguments(args: List<String>, ttys: Ttys): List<String> =
 private const val INTERACTIVE = """print -r -- "${'$'}1" |& ENV=/proc/self/fd/9 exec /system/bin/sh -i 9<&p"""
 
 /**
- * The interactive shell's rc: Android's mkshrc, then a coloured prompt (user@host:dir, red for root, the last exit code
- * when it failed) and coloured ls and grep. Last, it closes the pipe it was read from.
+ * The interactive shell's rc: Android's mkshrc, then a coloured prompt (user@host:dir, the last exit code when it
+ * failed) and coloured ls and grep. Last, it closes the pipe it was read from.
  */
 private val INTERACTIVE_RC =
     """
     . /system/etc/mkshrc
     e=${'$'}(printf '\033') d=${'$'}(printf '\001') r=${'$'}(printf '\r') name=${'$'}(id -un)
-    if (( USER_ID )); then sign='${'$'}' colour=32; else sign='#' colour=31; fi
-    PS1="${'$'}d${'$'}r${'$'}d${'$'}e[1;${'$'}{colour}m${'$'}d${'$'}name@${'$'}HOSTNAME${'$'}d${'$'}e[0m${'$'}d:${'$'}d${'$'}e[1;34m${'$'}d\${'$'}{PWD:-?}${'$'}d${'$'}e[0m${'$'}d\${'$'}{|
+    PS1="${'$'}d${'$'}r${'$'}d${'$'}e[1;32m${'$'}d${'$'}name@${'$'}HOSTNAME${'$'}d${'$'}e[0m${'$'}d:${'$'}d${'$'}e[1;34m${'$'}d\${'$'}{PWD:-?}${'$'}d${'$'}e[0m${'$'}d\${'$'}{|
     	local x=\${'$'}?
     	(( x )) && REPLY=\" ${'$'}d${'$'}e[31m${'$'}d\${'$'}x${'$'}d${'$'}e[0m${'$'}d\"
     	return \${'$'}x
-    } ${'$'}sign "
+    } \${'$'} "
     alias ls='ls --color=auto' grep='grep --color=auto'
-    unset e d r name sign colour
+    unset e d r name
     exec 9<&-
     """
         .trimIndent()

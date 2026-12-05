@@ -20,8 +20,8 @@ public sealed interface UserServicePeek {
 }
 
 /**
- * User services: an app's own class, run by the server in a process of its own with the server's identity (root, or
- * shell under adb), and bound to like a bound service.
+ * User services: an app's own class, run by the server in a process of its own with the server's identity (shell under
+ * adb), and bound to like a bound service.
  *
  * The service class implements the app's AIDL interface and has a constructor taking a [android.content.Context], or
  * none. The server never kills it on unbind: when it is removed the server sends it

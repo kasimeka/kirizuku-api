@@ -154,7 +154,7 @@ private class Application(private val link: Link) : IShizukuApplication.Stub() {
     override fun dispatchRequestPermissionResult(requestCode: Int, data: Bundle?) =
         ServerConnection.onPermissionResult(link, requestCode, data)
 
-    // The upstream manager's confirmation dialog under a root server; this client is never asked.
+    // Upstream Sui's confirmation dialog; this client is never asked.
     override fun showPermissionConfirmation(
         requestUid: Int,
         requestPid: Int,

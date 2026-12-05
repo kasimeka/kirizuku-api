@@ -252,7 +252,7 @@ public class ShizukuServer(
             if (!it) LOGGER.w("%s from uid %d, not the manager", func, Binder.getCallingUid())
         }
 
-    // The calls Sui, the root backend, makes; this server is not one.
+    // The calls only upstream Sui makes; this server is not Sui.
     override fun dispatchPackageChanged(intent: Intent?): Unit = Unit
 
     override fun isHidden(uid: Int): Boolean = false
