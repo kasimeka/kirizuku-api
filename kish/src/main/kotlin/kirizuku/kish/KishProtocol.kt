@@ -118,21 +118,24 @@ private fun adapt(variable: String, server: ServerSide): String? {
  */
 internal fun shellArguments(args: List<String>, ttys: Ttys): List<String> =
     when {
-        args.isEmpty() && ttys.stdin && ttys.stdout -> listOf("-c", INTERACTIVE)
+        args.isEmpty() && ttys.stdin && ttys.stdout -> listOf("-c", INTERACTIVE, "kish", INTERACTIVE_RC)
         args.isEmpty() || args.first().startsWith("-") -> args
-        else -> listOf("-c", "exec \"\$@\"", "kish") + args
+        else -> listOf("-c", "exec \"${'$'}@\"", "kish") + args
     }
 
 /**
- * An interactive shell with a prompt worth looking at: Android's mkshrc sets a plain one whatever comes before, so this
- * writes an rc that sources it and then sets the prompt (user@host:dir, red for root, the last exit code when it
- * failed) and coloured ls and grep, and starts `sh -i` with ENV pointing at it. The rc is kept where the shell user's
- * files go, /data/local/tmp, and replaced whole on each start.
+ * Starts `sh -i` on [INTERACTIVE_RC], which comes as the argument after it and never touches a file: mksh takes an rc
+ * only as a path (ENV), so a coprocess writes it into a pipe that the interactive shell reads as /proc/self/fd/9. The
+ * redirection is on the exec'd command, since mksh closes on exec what a bare exec redirection opened.
  */
-private val INTERACTIVE =
+private const val INTERACTIVE = """print -r -- "${'$'}1" |& ENV=/proc/self/fd/9 exec /system/bin/sh -i 9<&p"""
+
+/**
+ * The interactive shell's rc: Android's mkshrc, then a coloured prompt (user@host:dir, red for root, the last exit code
+ * when it failed) and coloured ls and grep. Last, it closes the pipe it was read from.
+ */
+private val INTERACTIVE_RC =
     """
-    rc=/data/local/tmp/.kishrc
-    cat > "${'$'}rc.${'$'}${'$'}" <<'EOF'
     . /system/etc/mkshrc
     e=${'$'}(printf '\033') d=${'$'}(printf '\001') r=${'$'}(printf '\r') name=${'$'}(id -un)
     if (( USER_ID )); then sign='${'$'}' colour=32; else sign='#' colour=31; fi
@@ -141,11 +144,9 @@ private val INTERACTIVE =
     	(( x )) && REPLY=\" ${'$'}d${'$'}e[31m${'$'}d\${'$'}x${'$'}d${'$'}e[0m${'$'}d\"
     	return \${'$'}x
     } ${'$'}sign "
-    alias ls='ls --color=auto' grep='grep --color=auto' ll='ls -lAh --color=auto'
+    alias ls='ls --color=auto' grep='grep --color=auto'
     unset e d r name sign colour
-    EOF
-    mv -f "${'$'}rc.${'$'}${'$'}" "${'$'}rc"
-    ENV=${'$'}rc exec /system/bin/sh -i
+    exec 9<&-
     """
         .trimIndent()
 

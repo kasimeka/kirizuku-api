@@ -77,8 +77,9 @@ class KishProtocolTest {
     fun noArgumentsOnATerminalIsAnInteractiveShell() {
         val terminal = Ttys(stdin = true, stdout = true, stderr = true)
         val args = shellArguments(emptyList(), terminal)
-        assertEquals("-c", args.first())
-        assert(args.last().endsWith("ENV=\$rc exec /system/bin/sh -i"))
+        assertEquals(listOf("-c", "kish"), listOf(args[0], args[2]))
+        assert(args[1].contains("ENV=/proc/self/fd/9 exec /system/bin/sh -i 9<&p"))
+        assert(args[3].startsWith(". /system/etc/mkshrc") && args[3].endsWith("exec 9<&-"))
     }
 
     @Test
