@@ -2,7 +2,7 @@ package kirizuku.kish
 
 import android.annotation.SuppressLint
 
-/** libkish: what the JVM cannot do itself. Registered by name in kish.cpp's JNI_OnLoad. */
+/** libkish: what the JVM cannot do itself. Registered by name in JNI_OnLoad (src/main/rust). */
 internal object HostNative {
     /**
      * Forks and execs `/system/bin/sh` with [argBlock] (as [nulTerminated] makes it) after it, in a new session in

@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+# Each crate lives in the slice whose Kotlin loads or shares it, under that module's src/main/rust.
+members = ["kish/src/main/rust", "log/src/main/rust"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/kasimeka/kirizuku-api"
+keywords = ["android", "shizuku"]
+categories = ["no-std::no-alloc", "os::android-apis"]
+publish = false
+
+[workspace.dependencies]
+jni-sys = "0.4.1"
+libc = { version = "0.2.191", default-features = false }
+log = { path = "log/src/main/rust", version = "0.1.0" }
+serde_json = "1.0.157"
+
+[workspace.lints.clippy]
+complexity = { level = "deny", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+# Records go through the log crate; nothing prints.
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+# Asserts are the invariants the code runs on, written beside them; a `# Panics` section per function would repeat
+# each one as prose.
+missing_panics_doc = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# Speed first: opt-level 3 and ThinLTO across every crate, core included through -Z build-std. AGP strips the APK's
+# copy of each library and keeps the line tables in obj/ for symbolising crashes.
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+debug = "line-tables-only"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+
+# core is built without unwinding, so nothing may unwind, in debug builds either.
+[profile.dev]
+panic = "abort"

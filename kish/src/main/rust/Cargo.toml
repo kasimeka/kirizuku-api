@@ -1,0 +1,29 @@
+[package]
+name = "kish"
+description = "kish's natives: the server's pseudo-terminal host and the client terminal's raw mode and window size"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+# Linked into libkish.so by AGP's CMake (CMakeLists.txt).
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+log.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+libc.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

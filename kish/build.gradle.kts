@@ -2,13 +2,10 @@ plugins { id("com.android.library") }
 
 android {
     ndkVersion = "29.0.14206865"
-    defaultConfig {
-        consumerProguardFiles("consumer-rules.pro")
-        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
-    }
+    defaultConfig { consumerProguardFiles("consumer-rules.pro") }
     externalNativeBuild {
         cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
+            path = file("src/main/rust/CMakeLists.txt")
             version = "3.22.1"
         }
     }

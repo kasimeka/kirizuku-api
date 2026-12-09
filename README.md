@@ -26,7 +26,11 @@ Each is a Gradle module; kirizuku depends on them as `kirizuku.api:<slice>`.
 - `server`: `ShizukuServer`, the Shizuku service for clients of every API from 11 on. What is particular to one server
   (its manager, where it keeps permissions, how it starts user services) is a `ServerHost` and a `UserServiceHost`
   that the embedding server implements.
-- `kish`: the remote shell, both halves. It speaks upstream rish's transactions, so old rish clients still work.
+- `kish`: the remote shell, both halves. It speaks upstream rish's transactions, so old rish clients still work. Its
+  natives, `libkish.so`, are Rust (`kish/src/main/rust`).
+
+The `log` slice also holds kirizuku's shared Rust logger (`log/src/main/rust`), which `kish` and kirizuku's starter
+write their records with.
 
 ## Using the client
 
@@ -68,22 +72,28 @@ The shell's environment and working directory:
 
 ## Building
 
-`flake.nix` pins the toolchain: JDK 21, Gradle 9, Android SDK 37 with build-tools 36, NDK 29, CMake 3.22, and the
-linters below.
+`flake.nix` pins the toolchain: JDK 21, Gradle 9, Android SDK 37 with build-tools 36, NDK 29, CMake 3.22, the Rust
+nightly that `rust-toolchain.toml` names (through rust-overlay), Corrosion, and the linters below.
+
+The Rust crates are one Cargo workspace (`Cargo.toml`), each crate in its slice's `src/main/rust`. They are `no_std`
+with no heap, built with `-Z build-std=core` (`.cargo/config.toml`), and AGP's CMake build drives cargo through
+Corrosion for every ABI.
 
 ```bash
 nix develop
 gradle assembleRelease
 scripts/check.sh    # every check, in the dev shell; run it before pushing
+cargo host-test    # the Rust host tests alone
 gradle connectedAndroidTest    # the tests that need a device (Parcel, class loading); set ANDROID_SERIAL
 ```
 
 `scripts/check.sh` runs:
 
-- the formatters in check mode: ktfmt, clang-format, shfmt, nixfmt;
-- detekt with every rule, Android lint with every check as an error, and the unit tests;
-- clang-tidy and cppcheck over kish's native code;
+- the formatters in check mode: ktfmt, rustfmt, clang-format, shfmt, nixfmt;
 - shellcheck;
+- clippy at its strict groups for every ABI and the host tests, the Rust host tests, cargo deny and cargo machete;
+- detekt with every rule, Android lint with every check as an error, and the unit tests;
+- a check that `libkish.so` links nothing beyond Android's libc, libm, libdl and liblog;
 - the unused-dependency check;
 - osv-scanner for advisories and licences.
 

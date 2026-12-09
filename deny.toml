@@ -1,0 +1,27 @@
+[graph]
+targets = [
+  "aarch64-linux-android",
+  "armv7-linux-androideabi",
+  "i686-linux-android",
+  "x86_64-linux-android",
+]
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Every licence here can be combined into kirizuku-api's GPL-3.0.
+allow = ["Apache-2.0", "MIT"]
+confidence-threshold = 0.9
+# jni-sys's proc macro parses with syn, which needs unicode-ident; it runs at build time and nothing of it ships.
+exceptions = [{ allow = ["Unicode-3.0"], crate = "unicode-ident" }]
+# The workspace's own crates are GPL-3.0 and never published.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -2,6 +2,7 @@ build/
 .gradle/
 .kotlin/
 .cxx/
+/target/
 local.properties
 *.iml
 .idea/

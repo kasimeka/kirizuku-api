@@ -1,4 +1,4 @@
-# JNI_OnLoad (kish.cpp) registers these classes' natives by class and method name.
+# JNI_OnLoad (src/main/rust) registers these classes' natives by class and method name.
 -keep class kirizuku.kish.HostNative {
     native <methods>;
 }

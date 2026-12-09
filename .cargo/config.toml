@@ -1,0 +1,9 @@
+# core is the only standard crate, compiled with the workspace's own profile: nothing can pull in std, and a
+# dependency that tries fails the build.
+[unstable]
+build-std = ["core"]
+
+# The host tests use std and the test harness, so they build those too, aborting like everything else.
+[alias]
+host-test = ["test", "-Zbuild-std=std,panic_abort", "-Zpanic-abort-tests"]
+host-clippy = ["clippy", "--tests", "-Zbuild-std=std,panic_abort", "-Zpanic-abort-tests"]

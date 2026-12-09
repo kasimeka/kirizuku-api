@@ -30,7 +30,10 @@ step() {
   printf '\n==> %s\n' "${current}"
 }
 
-step "Formatting (ktfmt, clang-format, shfmt, nixfmt)"
+targets=(aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android)
+
+step "Formatting (ktfmt, rustfmt, clang-format, shfmt, nixfmt)"
+cargo fmt --all --check
 git ls-files -co --exclude-standard -z 'kish/src/main/cpp/*.cpp' 'kish/src/main/cpp/*.h' \
   | xargs -0 clang-format --dry-run --Werror
 git ls-files -co --exclude-standard -z '*.kt' '*.kts' \
@@ -41,29 +44,34 @@ nixfmt --check flake.nix
 step "Shell (shellcheck)"
 git ls-files -co --exclude-standard -z '*.sh' | xargs -0 shellcheck --enable=all
 
+# From the workspace root, so its .cargo/config.toml applies; host-clippy and host-test are its aliases.
+step "Rust (clippy for every ABI and the host tests, host tests, cargo deny, cargo machete)"
+for target in "${targets[@]}"; do
+  cargo clippy --target "${target}" --target-dir target/clippy -- -D warnings
+done
+cargo host-clippy -- -D warnings
+cargo host-test
+cargo deny check
+cargo machete
+
 step "Kotlin and Android (detekt, lint, unit tests)"
 gradle check
 
-step "Release build"
-gradle assembleRelease
-
-# The compile database of the release build just made, the one the shipped library comes from.
-step "C++ lint (clang-tidy, cppcheck)"
-db=""
-for candidate in kish/.cxx/RelWithDebInfo/*/arm64-v8a/compile_commands.json; do
-  if [[ -z ${db} || ${candidate} -nt ${db} ]]; then
-    db=${candidate}
+step "Native dependencies (one ABI's native build; nothing beyond Android's libc, libm, libdl and liblog)"
+gradle -Pandroid.injected.build.abi=arm64-v8a :kish:externalNativeBuildDebug
+host=$(uname -s)
+readelf="${ANDROID_NDK_ROOT:?the dev shell sets it}/toolchains/llvm/prebuilt/${host,,}-x86_64/bin/llvm-readelf"
+found=$(find kish/build/intermediates/cxx/Debug -path '*/obj/*' -name '*.so')
+mapfile -t natives <<<"${found}"
+[[ -n ${found} ]]
+for native in "${natives[@]}"; do
+  needed=$("${readelf}" --dynamic "${native}" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  unexpected=$(grep -vxE 'lib(c|m|dl|log)\.so' <<<"${needed}" || true)
+  if [[ -n ${unexpected} ]]; then
+    printf '%s depends on %s\n' "${native}" "${unexpected}" >&2
+    exit 1
   fi
 done
-if [[ ! -f ${db} ]]; then
-  printf 'No compile database under kish/.cxx: the release build above made none\n'
-  exit 1
-fi
-git ls-files -co --exclude-standard -z 'kish/src/main/cpp/*.cpp' | xargs -0 clang-tidy -p "$(dirname "${db}")" --quiet
-mkdir -p build/cppcheck
-cppcheck --enable=all --check-level=exhaustive --std=c++23 --language=c++ --error-exitcode=1 --inline-suppr --quiet \
-  --cppcheck-build-dir=build/cppcheck --suppress=missingIncludeSystem --suppress=checkersReport \
-  kish/src/main/cpp
 
 step "Unused dependencies (dependency-analysis)"
 gradle --init-script scripts/dependency-analysis.init.gradle.kts -Pkotlin.compiler.execution.strategy=in-process buildHealth \

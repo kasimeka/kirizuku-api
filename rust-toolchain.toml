@@ -1,0 +1,6 @@
+[toolchain]
+channel = "nightly-2026-12-08"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-src", "rust-analyzer"]
+# The APK's ABIs, as Corrosion names them under AGP.
+targets = ["aarch64-linux-android", "armv7-linux-androideabi", "i686-linux-android", "x86_64-linux-android"]
