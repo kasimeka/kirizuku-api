@@ -2,6 +2,9 @@ import com.android.build.api.dsl.LibraryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 
+// The Kotlin AGP's built-in Kotlin compiles with; without this, AGP 9.2's own default (2.2.10).
+buildscript { dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0") } }
+
 plugins {
     id("com.android.library") apply false
 }
