@@ -11,6 +11,9 @@ import android.system.Os
 import java.io.File
 import java.io.IOException
 import kirizuku.kish.KishService
+import kirizuku.log.Log
+import kirizuku.log.ServerEvent
+import kirizuku.log.ServerWhat
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuApplication
 import moe.shizuku.server.IShizukuService
@@ -47,7 +50,7 @@ public class ShizukuServer(
         } catch (
             // A device without SELinux, or one whose policy hides the context, has none to report.
             @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
-            LOGGER.w(e, "no SELinux context")
+            Log.event(ServerEvent.of(ServerWhat.SELINUX_CONTEXT_MISSING).withError(e))
             null
         }
 
@@ -59,9 +62,9 @@ public class ShizukuServer(
         val denial =
             when {
                 callingUid == uid || host.isManager(callingUid) -> null
-                client != null -> if (client.allowed) null else "requires permission"
+                client != null -> if (client.allowed) null else Denial.NoPermission
                 host.hasRuntimePermission(callingUid, callingPid) -> null
-                else -> "is not an attached client"
+                else -> Denial.NotClient
             }
         denial?.let { throw denied(func, callingUid, callingPid, it) }
     }
@@ -71,20 +74,25 @@ public class ShizukuServer(
         val callingUid = Binder.getCallingUid()
         val callingPid = Binder.getCallingPid()
         if (callingPid == pid || host.isManager(callingUid)) return
-        throw denied(func, callingUid, callingPid, "is not the manager")
+        throw denied(func, callingUid, callingPid, Denial.NotManager)
     }
 
-    private fun denied(func: String, uid: Int, pid: Int, why: String): SecurityException {
-        val message = "Permission Denial: $func from uid=$uid, pid=$pid $why"
-        LOGGER.w(message)
-        return SecurityException(message)
+    private enum class Denial(val text: String, val what: ServerWhat) {
+        NoPermission("requires permission", ServerWhat.CALL_DENIED_NO_PERMISSION),
+        NotClient("is not an attached client", ServerWhat.CALL_DENIED_NOT_CLIENT),
+        NotManager("is not the manager", ServerWhat.CALL_DENIED_NOT_MANAGER),
+        NotOwner("does not own the package it names", ServerWhat.CALL_DENIED_NOT_OWNER),
+    }
+
+    private fun denied(func: String, uid: Int, pid: Int, why: Denial): SecurityException {
+        Log.event(ServerEvent.of(why.what).withUid(uid))
+        return SecurityException("Permission Denial: $func from uid=$uid, pid=$pid ${why.text}")
     }
 
     private fun requireClient(): Client {
         val callingUid = Binder.getCallingUid()
-        val callingPid = Binder.getCallingPid()
-        val client = clients.find(callingUid, callingPid)
-        if (client == null) LOGGER.w("uid %d, pid %d is not an attached client", callingUid, callingPid)
+        val client = clients.find(callingUid, Binder.getCallingPid())
+        if (client == null) Log.event(ServerEvent.of(ServerWhat.CALL_DENIED_NOT_CLIENT).withUid(callingUid))
         return checkNotNull(client) { "Not an attached client" }
     }
 
@@ -123,7 +131,6 @@ public class ShizukuServer(
     override fun newProcess(cmd: Array<String>?, env: Array<String>?, dir: String?): IRemoteProcess {
         enforceCallingPermission("newProcess")
         val callingUid = Binder.getCallingUid()
-        LOGGER.d("newProcess: uid=%d, cmd=%s, dir=%s", callingUid, cmd?.contentToString(), dir)
         val process =
             try {
                 Runtime.getRuntime().exec(requireNotNull(cmd) { "no command" }, env, dir?.let(::File))
@@ -184,11 +191,11 @@ public class ShizukuServer(
     private fun attach(application: IShizukuApplication, request: AttachRequest) {
         val id = ClientId(Binder.getCallingUid(), Binder.getCallingPid())
         if (request.packageName !in PackageManagerApis.getPackagesForUidNoThrow(id.uid)) {
-            throw denied("attachApplication", id.uid, id.pid, "does not own ${request.packageName}")
+            throw denied("attachApplication", id.uid, id.pid, Denial.NotOwner)
         }
         val allowed = host.storedGrant(id.uid) == Grant.Allowed
         val client = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
-        LOGGER.d("attachApplication: %s, uid %d, pid %d", request.packageName, id.uid, id.pid)
+        Log.event(ServerEvent.of(ServerWhat.CLIENT_ATTACHED).withApp(request.packageName).withUid(id.uid))
 
         val isManager = request.packageName == host.managerPackageName
         host.onAttached(client)
@@ -204,7 +211,9 @@ public class ShizukuServer(
         try {
             application.bindApplication(reply.toBundle())
         } catch (e: android.os.RemoteException) {
-            LOGGER.w(e, "bindApplication to %s", request.packageName)
+            Log.event(
+                ServerEvent.of(ServerWhat.CLIENT_BIND_FAILED).withApp(request.packageName).withUid(id.uid).withError(e)
+            )
         }
     }
 
@@ -219,10 +228,10 @@ public class ShizukuServer(
         requestCode: Int,
         data: Bundle?,
     ) {
-        if (!callerIsManager("dispatchPermissionConfirmationResult")) return
+        if (!callerIsManager()) return
         val decision = PermissionDecision.parse(data ?: return)
         val allowed = decision.grant == Grant.Allowed
-        LOGGER.i("permission for uid %d, pid %d: %s", requestUid, requestPid, decision)
+        Log.event(ServerEvent.of(decided(decision)).withUid(requestUid))
 
         // A one-time decision is the asking process's alone; a permanent one is every process of the app.
         val attached = clients.ofUid(requestUid)
@@ -240,16 +249,25 @@ public class ShizukuServer(
     }
 
     // Asked by anyone but the manager, these answer nothing rather than throw, as upstream's server does.
-    override fun getFlagsForUid(uid: Int, mask: Int): Int =
-        if (callerIsManager("getFlagsForUid")) host.getFlagsForUid(uid, mask) else 0
+    override fun getFlagsForUid(uid: Int, mask: Int): Int = if (callerIsManager()) host.getFlagsForUid(uid, mask) else 0
 
     override fun updateFlagsForUid(uid: Int, mask: Int, value: Int) {
-        if (callerIsManager("updateFlagsForUid")) host.updateFlagsForUid(uid, mask, value)
+        if (callerIsManager()) host.updateFlagsForUid(uid, mask, value)
     }
 
-    private fun callerIsManager(func: String): Boolean =
+    private fun callerIsManager(): Boolean =
         host.isManager(Binder.getCallingUid()).also {
-            if (!it) LOGGER.w("%s from uid %d, not the manager", func, Binder.getCallingUid())
+            if (!it) Log.event(ServerEvent.of(ServerWhat.CALL_DENIED_NOT_MANAGER).withUid(Binder.getCallingUid()))
+        }
+
+    private fun decided(decision: PermissionDecision): ServerWhat =
+        when (decision.grant) {
+            Grant.Allowed ->
+                if (decision.duration == GrantDuration.Permanent) ServerWhat.PERMISSION_ALLOWED
+                else ServerWhat.PERMISSION_ALLOWED_ONCE
+            Grant.Denied ->
+                if (decision.duration == GrantDuration.Permanent) ServerWhat.PERMISSION_DENIED
+                else ServerWhat.PERMISSION_DENIED_ONCE
         }
 
     // The calls only upstream Sui makes; this server is not Sui.
@@ -289,7 +307,6 @@ public class ShizukuServer(
         // API 13 clients send their own flags, and the transaction to the server is synchronous; older ones send the
         // flags they meant as this transaction's.
         val targetFlags = if (client?.api?.isV13 == true) data.readInt() else flags
-        LOGGER.d("transact: uid=%d, descriptor=%s, code=%d", Binder.getCallingUid(), target.interfaceDescriptor, code)
 
         val forwarded = Parcel.obtain()
         val identity = Binder.clearCallingIdentity()
@@ -303,7 +320,6 @@ public class ShizukuServer(
     }
 
     private companion object {
-        val LOGGER = Logger("ShizukuServer")
         const val LEGACY_REPLY_VERSION = 12
     }
 }

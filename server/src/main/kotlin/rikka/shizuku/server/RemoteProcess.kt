@@ -7,6 +7,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import kirizuku.kish.copy
+import kirizuku.log.Log
+import kirizuku.log.ServerEvent
+import kirizuku.log.ServerWhat
 import moe.shizuku.server.IRemoteProcess
 
 /** A process the server started for a client (newProcess); it is destroyed when [owner], the client, dies. */
@@ -20,7 +23,7 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
             owner?.linkToDeath(
                 {
                     if (alive()) {
-                        LOGGER.i("destroying a process whose owner died")
+                        Log.event(ServerEvent.of(ServerWhat.PROCESS_OWNER_DIED))
                         process.destroy()
                     }
                 },
@@ -73,7 +76,6 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
         }
 
     private companion object {
-        val LOGGER = Logger("RemoteProcess")
         const val POLL_MILLIS = 100L
     }
 }

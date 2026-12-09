@@ -50,7 +50,7 @@ internal object ServerConnection {
         get() = state.get()
 
     fun receive(binder: IBinder, packageName: String) {
-        if (state.get().link?.binder === binder) return
+        if (state.get().link?.binder === binder || !isServer(binder)) return
 
         val link = Link(binder, ::onDied)
         try {
@@ -75,6 +75,20 @@ internal object ServerConnection {
                 Shizuku.deadListeners.dispatch { it.onBinderDead() }
             }
         }
+    }
+
+    /** Whether [binder] is a live Shizuku server's; anything else is logged and dropped. */
+    private fun isServer(binder: IBinder): Boolean {
+        val descriptor =
+            try {
+                binder.interfaceDescriptor
+            } catch (e: RemoteException) {
+                Log.w(TAG, "the server died before it could be attached", e)
+                return false
+            }
+        val identity = identify(descriptor)
+        if (identity == BinderIdentity.Foreign) Log.w(TAG, "dropped a binder that is not a Shizuku server: $descriptor")
+        return identity != BinderIdentity.Foreign
     }
 
     /** attachApplication, by hand: an older server answers false for a code it does not know, rather than failing. */
@@ -146,6 +160,22 @@ internal object ServerConnection {
 
     private fun Connection.readyOn(link: Link) = (this as? Connection.Ready)?.takeIf { it.link === link }
 }
+
+/** What a delivered binder's interface descriptor says it is. */
+internal enum class BinderIdentity {
+    ShizukuServer,
+
+    /** No descriptor at all, which old servers report. */
+    Unnamed,
+    Foreign,
+}
+
+internal fun identify(descriptor: String?): BinderIdentity =
+    when {
+        descriptor == Protocol.DESCRIPTOR -> BinderIdentity.ShizukuServer
+        descriptor.isNullOrEmpty() -> BinderIdentity.Unnamed
+        else -> BinderIdentity.Foreign
+    }
 
 /** The server's callbacks for one attach; a callback from an earlier attach finds its link replaced and is dropped. */
 private class Application(private val link: Link) : IShizukuApplication.Stub() {

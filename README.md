@@ -18,7 +18,11 @@ Each is a Gradle module; kirizuku depends on them as `kirizuku.api:<slice>`.
   at the edge. `moe.shizuku.api.BinderContainer` keeps its upstream name, which is part of the protocol.
 - `client`: the app's side. `Shizuku` (the connection), `ShizukuPermission`, `UserServices`, `ShizukuBinderWrapper`,
   `SystemServices`, and `ShizukuManager` for the calls only the manager may make.
-- `provider`: `ShizukuProvider`, the content provider the server hands its binder to.
+- `provider`: `ShizukuProvider`, the content provider the server hands its binder to. It hands binders over only to
+  and from root, the shell and the app's own processes; the client attaches only a binder that is a Shizuku server's.
+- `log`: the server's log. Records in kirizuku's log schema, kept in a bounded spool in the shell user's
+  device-encrypted directory (`/data/user_de/0/com.android.shell/kirizuku-server.jsonl`, 256 KiB) and mirrored to
+  logcat under the `kirizuku` tag. kirizuku collects them through the server.
 - `server`: `ShizukuServer`, the Shizuku service for clients of every API from 11 on. What is particular to one server
   (its manager, where it keeps permissions, how it starts user services) is a `ServerHost` and a `UserServiceHost`
   that the embedding server implements.

@@ -10,8 +10,10 @@ import android.content.IntentFilter
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
 import rikka.shizuku.protocol.BinderDelivery
@@ -48,10 +50,24 @@ public open class ShizukuProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
         when (method) {
-            BinderDelivery.METHOD_SEND_BINDER -> extras?.let(::receiveBinder)
-            BinderDelivery.METHOD_GET_BINDER -> Shizuku.binder?.takeIf { it.pingBinder() }?.let(::deliveryBundle)
+            BinderDelivery.METHOD_SEND_BINDER -> {
+                requireBinderCaller()
+                extras?.let(::receiveBinder)
+            }
+            BinderDelivery.METHOD_GET_BINDER -> {
+                requireBinderCaller()
+                Shizuku.binder?.takeIf { it.pingBinder() }?.let(::deliveryBundle)
+            }
             else -> null
         }
+
+    private fun requireBinderCaller() {
+        val calling = Binder.getCallingUid()
+        val own = checkNotNull(Uid.of(Process.myUid())) { "a process's own uid is never negative" }
+        if (Uid.of(calling)?.let { mayExchangeBinder(it, own) } != true) {
+            throw SecurityException("uid $calling may not exchange the Shizuku binder with this app")
+        }
+    }
 
     /** The server's binder; the reply, even empty, tells the server it arrived. */
     private fun receiveBinder(extras: Bundle): Bundle {

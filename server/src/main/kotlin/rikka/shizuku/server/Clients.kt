@@ -3,6 +3,9 @@ package rikka.shizuku.server
 import android.os.IBinder
 import android.os.RemoteException
 import java.util.concurrent.ConcurrentHashMap
+import kirizuku.log.Log
+import kirizuku.log.ServerEvent
+import kirizuku.log.ServerWhat
 import moe.shizuku.server.IShizukuApplication
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.Grant
@@ -28,12 +31,13 @@ public data class Client(
                 PermissionDecision(grant, GrantDuration.Permanent).toBundle(),
             )
         } catch (e: RemoteException) {
-            LOGGER.w(e, "dispatchRequestPermissionResult to %s (uid %d, pid %d)", packageName, id.uid, id.pid)
+            Log.event(
+                ServerEvent.of(ServerWhat.PERMISSION_RESULT_UNDELIVERED)
+                    .withApp(packageName)
+                    .withUid(id.uid)
+                    .withError(e)
+            )
         }
-    }
-
-    private companion object {
-        val LOGGER = Logger("Client")
     }
 }
 
@@ -81,8 +85,8 @@ public class Clients {
         replaced?.let { it.client.application.asBinder().unlinkToDeath(it.death, 0) }
         try {
             binder.linkToDeath(death, 0)
-        } catch (e: RemoteException) {
-            LOGGER.w(e, "%s (uid %d, pid %d) died while attaching", packageName, id.uid, id.pid)
+        } catch (_: RemoteException) {
+            Log.event(ServerEvent.of(ServerWhat.CLIENT_DIED_ATTACHING).withApp(packageName).withUid(id.uid))
             death.binderDied()
             return null
         }
@@ -92,8 +96,4 @@ public class Clients {
     /** Sets whether [id] is allowed; false when it is not attached. */
     public fun setAllowed(id: ClientId, allowed: Boolean): Boolean =
         byId.computeIfPresent(id) { _, entry -> Entry(entry.client.copy(allowed = allowed), entry.death) } != null
-
-    private companion object {
-        val LOGGER = Logger("Clients")
-    }
 }
