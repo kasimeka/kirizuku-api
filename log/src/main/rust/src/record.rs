@@ -34,6 +34,7 @@ impl Level {
 /// Which part of kirizuku wrote a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Process {
+    App,
     Starter,
     Kish,
 }
@@ -41,6 +42,7 @@ pub enum Process {
 impl Process {
     const fn name(self) -> &'static str {
         match self {
+            Self::App => "app",
             Self::Starter => "starter",
             Self::Kish => "kish",
         }
