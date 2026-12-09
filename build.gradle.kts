@@ -42,7 +42,7 @@ subprojects {
                 allWarningsAsErrors.set(true)
                 progressiveMode.set(true)
                 jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
-                freeCompilerArgs.addAll("-Xsam-conversions=indy", "-Xassertions=jvm")
+                freeCompilerArgs.addAll("-Xsam-conversions=indy", "-Xassertions=jvm", "-Xcontext-sensitive-resolution")
             }
         }
     }

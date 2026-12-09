@@ -86,7 +86,7 @@ internal class Writer(
 ) {
     fun open(): Lifetime {
         val lifetime = Lifetime(RecordId.next(), clock.uptimeMs())
-        write(lifetime.id, null, Begun(WorkKind.SERVER), durationMs = null)
+        write(lifetime.id, null, Begun(SERVER), durationMs = null)
         return lifetime
     }
 
@@ -131,8 +131,8 @@ private object AndroidLogcat : Logcat {
     override fun write(level: Level, line: String): Boolean =
         android.util.Log.println(
             when (level) {
-                Level.INFO -> android.util.Log.INFO
-                Level.ERROR -> android.util.Log.ERROR
+                INFO -> android.util.Log.INFO
+                ERROR -> android.util.Log.ERROR
             },
             TAG,
             line,

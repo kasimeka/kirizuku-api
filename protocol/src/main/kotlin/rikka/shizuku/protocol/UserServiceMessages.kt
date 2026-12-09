@@ -50,7 +50,7 @@ public data class UserServiceOptions(
     /** A different version replaces a running service of the same [id]. */
     val versionCode: Int = 1,
     val debuggable: Boolean = false,
-    val lifetime: UserServiceLifetime = UserServiceLifetime.Daemon,
+    val lifetime: UserServiceLifetime = Daemon,
     /** Runs the service with the 32-bit app_process, where the device has one. */
     val use32BitAppProcess: Boolean = false,
 ) {
@@ -60,9 +60,9 @@ public data class UserServiceOptions(
             putInt(VERSION_CODE, versionCode)
             putString(PROCESS_NAME, processNameSuffix)
             putBoolean(DEBUGGABLE, debuggable)
-            putBoolean(DAEMON, lifetime == UserServiceLifetime.Daemon)
+            putBoolean(DAEMON, lifetime == Daemon)
             putBoolean(USE_32_BIT_APP_PROCESS, use32BitAppProcess)
-            putBoolean(NO_CREATE, start == UserServiceStart.PeekOnly)
+            putBoolean(NO_CREATE, start == PeekOnly)
         }
 
     public data class Request(val options: UserServiceOptions, val start: UserServiceStart)
@@ -87,9 +87,7 @@ public data class UserServiceOptions(
                     versionCode = bundle.getInt(VERSION_CODE, 1),
                     processNameSuffix = bundle.getString(PROCESS_NAME) ?: DEFAULT_PROCESS_NAME,
                     debuggable = bundle.getBoolean(DEBUGGABLE, false),
-                    lifetime =
-                        if (bundle.getBoolean(DAEMON, true)) UserServiceLifetime.Daemon
-                        else UserServiceLifetime.WhileBound,
+                    lifetime = if (bundle.getBoolean(DAEMON, true)) Daemon else WhileBound,
                     use32BitAppProcess = bundle.getBoolean(USE_32_BIT_APP_PROCESS, false),
                 )
             val start = if (bundle.getBoolean(NO_CREATE, false)) UserServiceStart.PeekOnly else UserServiceStart.Start
@@ -111,7 +109,7 @@ public data class UserServiceRemoveRequest(val id: UserServiceId, val removal: U
     public fun toBundle(): Bundle =
         Bundle().apply {
             id.putInto(this)
-            putBoolean(REMOVE, removal == UserServiceRemoval.Stop)
+            putBoolean(REMOVE, removal == Stop)
         }
 
     public companion object {

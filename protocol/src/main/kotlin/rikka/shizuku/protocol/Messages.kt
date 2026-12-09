@@ -30,7 +30,7 @@ public data class AttachRequest(val packageName: String, val api: ClientApi) {
     public fun toBundle(): Bundle =
         Bundle().apply {
             putString(PACKAGE_NAME, packageName)
-            putInt(API_VERSION, if (api is ClientApi.Versioned) api.version else LEGACY_API_VERSION)
+            putInt(API_VERSION, if (api is Versioned) api.version else LEGACY_API_VERSION)
         }
 
     public companion object {
@@ -73,8 +73,8 @@ public data class BindReply(val server: ServerInfo, val permission: ClientPermis
             server.patchVersion?.let { putInt(PATCH_VERSION, it) }
             putString(SE_CONTEXT, server.seLinuxContext)
             permission?.let {
-                putBoolean(PERMISSION_GRANTED, it == ClientPermission.Granted)
-                putBoolean(SHOULD_SHOW_RATIONALE, it == ClientPermission.DeniedBefore)
+                putBoolean(PERMISSION_GRANTED, it == Granted)
+                putBoolean(SHOULD_SHOW_RATIONALE, it == DeniedBefore)
             }
         }
 
@@ -125,8 +125,8 @@ public enum class GrantDuration {
 public data class PermissionDecision(val grant: Grant, val duration: GrantDuration) {
     public fun toBundle(): Bundle =
         Bundle().apply {
-            putBoolean(ALLOWED, grant == Grant.Allowed)
-            putBoolean(IS_ONE_TIME, duration == GrantDuration.OneTime)
+            putBoolean(ALLOWED, grant == Allowed)
+            putBoolean(IS_ONE_TIME, duration == OneTime)
         }
 
     public companion object {
@@ -136,9 +136,8 @@ public data class PermissionDecision(val grant: Grant, val duration: GrantDurati
         /** Missing keys read as denied and permanent, as upstream servers and clients read them. */
         public fun parse(bundle: Bundle): PermissionDecision =
             PermissionDecision(
-                grant = if (bundle.getBoolean(ALLOWED, false)) Grant.Allowed else Grant.Denied,
-                duration =
-                    if (bundle.getBoolean(IS_ONE_TIME, false)) GrantDuration.OneTime else GrantDuration.Permanent,
+                grant = if (bundle.getBoolean(ALLOWED, false)) Allowed else Denied,
+                duration = if (bundle.getBoolean(IS_ONE_TIME, false)) OneTime else Permanent,
             )
     }
 }

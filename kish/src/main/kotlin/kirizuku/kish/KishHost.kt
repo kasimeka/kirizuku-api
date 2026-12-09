@@ -38,7 +38,7 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
 
     @Synchronized
     fun setWindowSize(size: Long) {
-        (state as? State.Running)?.terminal?.let { HostNative.setWindowSize(it.fd, size) }
+        (state as? Running)?.terminal?.let { HostNative.setWindowSize(it.fd, size) }
     }
 
     /** The exit code, once the shell exits within [timeoutMillis]. */
@@ -63,8 +63,8 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
                 return
             }
         synchronized(this) {
-            (state as? State.Running)?.terminal?.close()
-            state = State.Exited
+            (state as? Running)?.terminal?.close()
+            state = Exited
         }
         HostNative.reap(pid)
         exitCode.complete(code)
@@ -76,7 +76,7 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
     /** The client went away: its shell goes too, unless it exited already. */
     @Synchronized
     private fun onClientGone() {
-        if (state !is State.Running) return
+        if (state !is Running) return
         Log.w(TAG, "the client is gone; killing pid $pid")
         try {
             Os.kill(pid, OsConstants.SIGKILL)
@@ -109,9 +109,8 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
             val host = KishHost(ends[End.Pid.ordinal], ends[End.Terminal.ordinal].adoptOrNull())
 
             val clientStdout = ParcelFileDescriptor.AutoCloseOutputStream(client.stdout)
-            val clientStderr =
-                (client.stderr as? ErrorStream.Pipe)?.end?.let(ParcelFileDescriptor::AutoCloseOutputStream)
-            (setup.dir as? WorkingDir.Fallback)?.notice?.let { notice ->
+            val clientStderr = (client.stderr as? Pipe)?.end?.let(ParcelFileDescriptor::AutoCloseOutputStream)
+            (setup.dir as? Fallback)?.notice?.let { notice ->
                 // Written past the terminal, whose line discipline would have added the carriage return.
                 val line = notice + if (ttys.stdout) "\r\n" else "\n"
                 try {

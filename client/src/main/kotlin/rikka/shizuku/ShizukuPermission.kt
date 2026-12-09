@@ -2,7 +2,6 @@ package rikka.shizuku
 
 import android.content.pm.PackageManager
 import android.os.Handler
-import rikka.shizuku.protocol.ClientPermission
 import rikka.shizuku.protocol.Grant
 
 /** Whether this app may use the server, and asking the user for it. */
@@ -13,10 +12,10 @@ public object ShizukuPermission {
     @JvmStatic
     public fun check(): Grant {
         val known = ServerConnection.permission()
-        if (known?.second == ClientPermission.Granted) return Grant.Allowed
+        if (known?.second == Granted) return Allowed
         val granted = Shizuku.call { it.checkSelfPermission() }
-        if (granted) known?.let { ServerConnection.learn(it.first, ClientPermission.Granted) }
-        return if (granted) Grant.Allowed else Grant.Denied
+        if (granted) known?.let { ServerConnection.learn(it.first, Granted) }
+        return if (granted) Allowed else Denied
     }
 
     /** Whether the user denied the app before, so that it should explain itself before asking again. */
@@ -24,12 +23,12 @@ public object ShizukuPermission {
     public fun shouldShowRationale(): Boolean {
         val known = ServerConnection.permission()
         return when (known?.second) {
-            ClientPermission.Granted -> false
-            ClientPermission.DeniedBefore -> true
-            ClientPermission.Undecided,
+            Granted -> false
+            DeniedBefore -> true
+            Undecided,
             null -> {
                 val rationale = Shizuku.call { it.shouldShowRequestPermissionRationale() }
-                if (rationale) known?.let { ServerConnection.learn(it.first, ClientPermission.DeniedBefore) }
+                if (rationale) known?.let { ServerConnection.learn(it.first, DeniedBefore) }
                 rationale
             }
         }
@@ -50,6 +49,6 @@ public object ShizukuPermission {
     @JvmStatic
     public fun checkRemote(permission: String): Grant {
         val result = Shizuku.call { it.checkPermission(permission) }
-        return if (result == PackageManager.PERMISSION_GRANTED) Grant.Allowed else Grant.Denied
+        return if (result == PackageManager.PERMISSION_GRANTED) Allowed else Denied
     }
 }

@@ -28,14 +28,13 @@ public object Shizuku {
     /** Who the server is, once it has answered the attach. */
     @JvmStatic
     public val server: ServerInfo?
-        get() = (ServerConnection.current as? Connection.Ready)?.server
+        get() = (ServerConnection.current as? Ready)?.server
 
     @JvmStatic public fun requireServer(): ServerInfo = checkNotNull(server) { "the server has not answered yet" }
 
     /** Whether the server has answered the attach and its binder is alive. */
     @JvmStatic
-    public fun pingBinder(): Boolean =
-        (ServerConnection.current as? Connection.Ready)?.link?.binder?.pingBinder() == true
+    public fun pingBinder(): Boolean = (ServerConnection.current as? Ready)?.link?.binder?.pingBinder() == true
 
     /** Attaches to the server behind [binder] on behalf of [packageName], replacing any previous server. */
     @JvmStatic
@@ -50,11 +49,11 @@ public object Shizuku {
     @JvmOverloads
     public fun addBinderReceivedListener(
         listener: BinderReceivedListener,
-        delivery: Delivery = Delivery.FutureOnly,
+        delivery: Delivery = FutureOnly,
         handler: Handler? = null,
     ) {
         // Checked before adding, so an answer that lands in between is missed rather than delivered twice.
-        if (delivery == Delivery.IncludeCurrent && ServerConnection.current is Connection.Ready) {
+        if (delivery == IncludeCurrent && ServerConnection.current is Ready) {
             deliver(handler) { listener.onBinderReceived() }
         }
         receivedListeners.add(listener, handler)

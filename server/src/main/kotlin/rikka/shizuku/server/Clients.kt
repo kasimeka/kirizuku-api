@@ -5,11 +5,9 @@ import android.os.RemoteException
 import java.util.concurrent.ConcurrentHashMap
 import kirizuku.log.Log
 import kirizuku.log.ServerEvent
-import kirizuku.log.ServerWhat
 import moe.shizuku.server.IShizukuApplication
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.Grant
-import rikka.shizuku.protocol.GrantDuration
 import rikka.shizuku.protocol.PermissionDecision
 
 /** A process of an app: clients are known by the uid and pid they attached from. */
@@ -28,15 +26,10 @@ public data class Client(
         try {
             application.dispatchRequestPermissionResult(
                 requestCode,
-                PermissionDecision(grant, GrantDuration.Permanent).toBundle(),
+                PermissionDecision(grant, Permanent).toBundle(),
             )
         } catch (e: RemoteException) {
-            Log.event(
-                ServerEvent.of(ServerWhat.PERMISSION_RESULT_UNDELIVERED)
-                    .withApp(packageName)
-                    .withUid(id.uid)
-                    .withError(e)
-            )
+            Log.event(ServerEvent.of(PERMISSION_RESULT_UNDELIVERED).withApp(packageName).withUid(id.uid).withError(e))
         }
     }
 }
@@ -86,7 +79,7 @@ public class Clients {
         try {
             binder.linkToDeath(death, 0)
         } catch (_: RemoteException) {
-            Log.event(ServerEvent.of(ServerWhat.CLIENT_DIED_ATTACHING).withApp(packageName).withUid(id.uid))
+            Log.event(ServerEvent.of(CLIENT_DIED_ATTACHING).withApp(packageName).withUid(id.uid))
             death.binderDied()
             return null
         }

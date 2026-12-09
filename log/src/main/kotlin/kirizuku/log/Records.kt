@@ -33,7 +33,7 @@ public sealed interface ServerRecord {
     public val level: Level
 }
 
-internal fun level(failed: Boolean): Level = if (failed) Level.ERROR else Level.INFO
+internal fun level(failed: Boolean): Level = if (failed) ERROR else INFO
 
 /** An exception's class name, never its message: messages are free text, and free text can carry a secret. */
 internal fun classOf(error: Throwable): String = error.javaClass.name
@@ -46,7 +46,7 @@ public enum class WorkKind {
 /** The short record written when work a process death can cut short begins: a begun with no end is visible. */
 internal class Begun(val work: WorkKind) : ServerRecord {
     override val level: Level
-        get() = Level.INFO
+        get() = INFO
 }
 
 /**
@@ -61,12 +61,12 @@ public class ServerStart : ServerRecord {
     public var listedWhileLocked: Boolean? = null
     public var clientsHanded: Int? = null
     public var clientsNotHanded: Int? = null
-    public var outcome: ServerOutcome = ServerOutcome.FAILED
+    public var outcome: ServerOutcome = FAILED
     public var error: String? = null
         private set
 
     public fun fail(error: Throwable) {
-        outcome = ServerOutcome.FAILED
+        outcome = FAILED
         if (this.error == null) this.error = classOf(error)
     }
 
@@ -148,26 +148,24 @@ private constructor(
         /** Frames of a hung main thread kept, innermost first. */
         public const val MAX_FRAMES: Int = 12
 
-        @JvmStatic
-        public fun managerUninstalled(): ServerExit = ServerExit(ExitWhy.MANAGER_UNINSTALLED, null, null, null)
+        @JvmStatic public fun managerUninstalled(): ServerExit = ServerExit(MANAGER_UNINSTALLED, null, null, null)
 
-        @JvmStatic public fun managerAsked(): ServerExit = ServerExit(ExitWhy.MANAGER_ASKED, null, null, null)
+        @JvmStatic public fun managerAsked(): ServerExit = ServerExit(MANAGER_ASKED, null, null, null)
 
         @JvmStatic
         public fun serviceGone(service: String, error: Throwable?): ServerExit =
-            ServerExit(ExitWhy.SYSTEM_SERVICE_GONE, service, null, error?.let(::classOf))
+            ServerExit(SYSTEM_SERVICE_GONE, service, null, error?.let(::classOf))
 
         @JvmStatic
         public fun hung(trace: Array<StackTraceElement>): ServerExit =
             ServerExit(
-                ExitWhy.MAIN_THREAD_HUNG,
+                MAIN_THREAD_HUNG,
                 null,
                 trace.take(MAX_FRAMES).map { "${it.className}.${it.methodName}:${it.lineNumber}" },
                 null,
             )
 
-        @JvmStatic
-        public fun crashed(error: Throwable): ServerExit = ServerExit(ExitWhy.CRASHED, null, null, classOf(error))
+        @JvmStatic public fun crashed(error: Throwable): ServerExit = ServerExit(CRASHED, null, null, classOf(error))
     }
 }
 

@@ -31,7 +31,7 @@ class KishProtocolTest {
         assertEquals(WorkingDir.Fallback(termuxHome), setup.dir)
         assertEquals(
             "kish: $termuxHome is not readable here; starting in $FALLBACK_DIR",
-            (setup.dir as WorkingDir.Fallback).notice,
+            (setup.dir as Fallback).notice,
         )
     }
 

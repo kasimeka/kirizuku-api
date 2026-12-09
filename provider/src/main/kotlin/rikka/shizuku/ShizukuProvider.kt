@@ -43,7 +43,7 @@ public open class ShizukuProvider : ContentProvider() {
         super.attachInfo(context, info)
         check(!info.multiprocess) { "android:multiprocess must be false" }
         check(info.exported) { "android:exported must be true" }
-        processRole = ProcessRole.Provider
+        processRole = Provider
     }
 
     override fun onCreate(): Boolean = true
@@ -78,7 +78,7 @@ public open class ShizukuProvider : ContentProvider() {
             binder == null -> Log.w(TAG, "sendBinder without a binder")
             else -> {
                 Shizuku.onBinderReceived(binder, context.packageName)
-                if (multiProcess == MultiProcess.On) {
+                if (multiProcess == On) {
                     val intent =
                         Intent(BinderDelivery.ACTION_BINDER_RECEIVED)
                             .putExtras(deliveryBundle(binder))
@@ -131,8 +131,8 @@ public open class ShizukuProvider : ContentProvider() {
         /** Shares the binder with the app's other processes; call it as early as possible in every process. */
         @JvmStatic
         public fun enableMultiProcessSupport(isProviderProcess: Boolean) {
-            multiProcess = MultiProcess.On
-            if (isProviderProcess) processRole = ProcessRole.Provider
+            multiProcess = On
+            if (isProviderProcess) processRole = Provider
         }
 
         /**
@@ -141,7 +141,7 @@ public open class ShizukuProvider : ContentProvider() {
          */
         @JvmStatic
         public fun requestBinderForNonProviderProcess(context: Context) {
-            if (processRole == ProcessRole.Provider) return
+            if (processRole == Provider) return
             // The application context: an activity's would be kept alive for as long as the process lives.
             if (receiverRegistered.compareAndSet(false, true)) {
                 registerBinderReceiver(context.applicationContext ?: context)

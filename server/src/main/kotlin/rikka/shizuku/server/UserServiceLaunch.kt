@@ -21,7 +21,7 @@ public data class UserServiceLaunch(
                 "$PACKAGE$packageName",
                 "$CLASS$className",
                 "$UID$uid",
-                "$DEBUG_NAME$processName".takeIf { debug == UserServiceDebug.Debuggable },
+                "$DEBUG_NAME$processName".takeIf { debug == Debuggable },
             )
             .joinToString(" ", transform = ::shellQuote)
 
@@ -51,7 +51,7 @@ public data class UserServiceLaunch(
                         className = className,
                         uid = uid,
                         processName = debugName ?: "$packageName:user_service",
-                        debug = if (debugName != null) UserServiceDebug.Debuggable else UserServiceDebug.Off,
+                        debug = if (debugName != null) Debuggable else Off,
                     )
             }
         }

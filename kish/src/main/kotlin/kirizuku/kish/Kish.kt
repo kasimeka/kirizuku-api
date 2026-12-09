@@ -87,7 +87,7 @@ public object Kish {
                 data.writeByte(ttys.toByte())
                 data.writeFileDescriptor(remote.stdin.fileDescriptor)
                 data.writeFileDescriptor(remote.stdout.fileDescriptor)
-                (remote.stderr as? ErrorStream.Pipe)?.let { data.writeFileDescriptor(it.end.fileDescriptor) }
+                (remote.stderr as? Pipe)?.let { data.writeFileDescriptor(it.end.fileDescriptor) }
                 data.writeStringArray(shellArguments(args.asList(), ttys).toTypedArray())
                 data.writeStringArray(environment)
                 data.writeString(File("").absolutePath)

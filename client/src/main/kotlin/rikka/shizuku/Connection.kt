@@ -44,7 +44,7 @@ internal sealed interface Connection {
 internal object ServerConnection {
     private const val TAG = "Shizuku"
 
-    private val state = AtomicReference<Connection>(Connection.Disconnected)
+    private val state = AtomicReference<Connection>(Disconnected)
 
     val current: Connection
         get() = state.get()
@@ -70,7 +70,7 @@ internal object ServerConnection {
             }
         if (!attached) {
             Log.e(TAG, "the server refused attachApplication: it is older than API 13")
-            if (transition({ it.attachingOn(link) }) { Connection.Disconnected }) {
+            if (transition({ it.attachingOn(link) }) { Disconnected }) {
                 binder.unlinkToDeath(link, 0)
                 Shizuku.deadListeners.dispatch { it.onBinderDead() }
             }
@@ -87,8 +87,8 @@ internal object ServerConnection {
                 return false
             }
         val identity = identify(descriptor)
-        if (identity == BinderIdentity.Foreign) Log.w(TAG, "dropped a binder that is not a Shizuku server: $descriptor")
-        return identity != BinderIdentity.Foreign
+        if (identity == Foreign) Log.w(TAG, "dropped a binder that is not a Shizuku server: $descriptor")
+        return identity != Foreign
     }
 
     /** attachApplication, by hand: an older server answers false for a code it does not know, rather than failing. */
@@ -125,19 +125,18 @@ internal object ServerConnection {
     fun onPermissionResult(link: Link, requestCode: Int, data: Bundle?) {
         if (state.get().link !== link) return
         val grant = data?.let(PermissionDecision::parse)?.grant ?: Grant.Denied
-        if (grant == Grant.Allowed) learn(link, ClientPermission.Granted)
+        if (grant == Allowed) learn(link, Granted)
         ShizukuPermission.listeners.dispatch { it.onPermissionResult(requestCode, grant) }
     }
 
     private fun onDied(link: Link) {
-        if (transition({ it.takeIf { state -> state.link === link } }) { Connection.Disconnected }) {
+        if (transition({ it.takeIf { state -> state.link === link } }) { Disconnected }) {
             Shizuku.deadListeners.dispatch { it.onBinderDead() }
         }
     }
 
     /** What the client knows of its permission, and the link that knowledge is about; null before Ready. */
-    fun permission(): Pair<Link, ClientPermission>? =
-        (state.get() as? Connection.Ready)?.let { it.link to it.permission }
+    fun permission(): Pair<Link, ClientPermission>? = (state.get() as? Ready)?.let { it.link to it.permission }
 
     /** Remembers [permission] for as long as [link] is the server. */
     fun learn(link: Link, permission: ClientPermission) {
@@ -156,9 +155,9 @@ internal object ServerConnection {
         }
     }
 
-    private fun Connection.attachingOn(link: Link) = (this as? Connection.Attaching)?.takeIf { it.link === link }
+    private fun Connection.attachingOn(link: Link) = (this as? Attaching)?.takeIf { it.link === link }
 
-    private fun Connection.readyOn(link: Link) = (this as? Connection.Ready)?.takeIf { it.link === link }
+    private fun Connection.readyOn(link: Link) = (this as? Ready)?.takeIf { it.link === link }
 }
 
 /** What a delivered binder's interface descriptor says it is. */
@@ -172,9 +171,9 @@ internal enum class BinderIdentity {
 
 internal fun identify(descriptor: String?): BinderIdentity =
     when {
-        descriptor == Protocol.DESCRIPTOR -> BinderIdentity.ShizukuServer
-        descriptor.isNullOrEmpty() -> BinderIdentity.Unnamed
-        else -> BinderIdentity.Foreign
+        descriptor == Protocol.DESCRIPTOR -> ShizukuServer
+        descriptor.isNullOrEmpty() -> Unnamed
+        else -> Foreign
     }
 
 /** The server's callbacks for one attach; a callback from an earlier attach finds its link replaced and is dropped. */

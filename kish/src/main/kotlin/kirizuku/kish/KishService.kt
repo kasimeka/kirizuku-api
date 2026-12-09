@@ -114,6 +114,6 @@ internal data class Streams(
     fun close() {
         stdin.close()
         stdout.close()
-        (stderr as? ErrorStream.Pipe)?.end?.close()
+        (stderr as? Pipe)?.end?.close()
     }
 }

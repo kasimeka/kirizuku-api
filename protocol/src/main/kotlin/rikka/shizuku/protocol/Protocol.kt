@@ -43,8 +43,8 @@ public object PermissionFlags {
     @JvmStatic
     public fun grantOf(flags: Int): Grant? =
         when {
-            flags and ALLOWED != 0 -> Grant.Allowed
-            flags and DENIED != 0 -> Grant.Denied
+            flags and ALLOWED != 0 -> Allowed
+            flags and DENIED != 0 -> Denied
             else -> null
         }
 
@@ -52,8 +52,8 @@ public object PermissionFlags {
     @JvmStatic
     public fun flagsOf(grant: Grant?): Int =
         when (grant) {
-            Grant.Allowed -> ALLOWED
-            Grant.Denied -> DENIED
+            Allowed -> ALLOWED
+            Denied -> DENIED
             null -> 0
         }
 }

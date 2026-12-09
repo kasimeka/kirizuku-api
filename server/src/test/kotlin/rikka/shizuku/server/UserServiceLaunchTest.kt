@@ -12,7 +12,7 @@ class UserServiceLaunchTest {
             className = "com.example.Service",
             uid = 1_010_123,
             processName = "com.example:it's",
-            debug = UserServiceDebug.Debuggable,
+            debug = Debuggable,
         )
 
     @Test
@@ -28,7 +28,7 @@ class UserServiceLaunchTest {
     fun aLaunchReadsBackFromItsArguments() {
         val args = arrayOf("--token=t", "--package=com.example", "--class=com.example.Service", "--uid=1010123")
         assertEquals(
-            launch.copy(processName = "com.example:user_service", debug = UserServiceDebug.Off),
+            launch.copy(processName = "com.example:user_service", debug = Off),
             UserServiceLaunch.parse(args),
         )
         assertEquals(launch, UserServiceLaunch.parse(args + "--debug-name=com.example:it's"))

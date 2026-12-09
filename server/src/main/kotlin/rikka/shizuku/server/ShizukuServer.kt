@@ -24,8 +24,6 @@ import rikka.shizuku.protocol.AttachRequest
 import rikka.shizuku.protocol.BindReply
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.ClientPermission
-import rikka.shizuku.protocol.Grant
-import rikka.shizuku.protocol.GrantDuration
 import rikka.shizuku.protocol.PermissionDecision
 import rikka.shizuku.protocol.Protocol
 import rikka.shizuku.protocol.ServerInfo
@@ -50,7 +48,7 @@ public class ShizukuServer(
         } catch (
             // A device without SELinux, or one whose policy hides the context, has none to report.
             @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
-            Log.event(ServerEvent.of(ServerWhat.SELINUX_CONTEXT_MISSING).withError(e))
+            Log.event(ServerEvent.of(SELINUX_CONTEXT_MISSING).withError(e))
             null
         }
 
@@ -74,14 +72,14 @@ public class ShizukuServer(
         val callingUid = Binder.getCallingUid()
         val callingPid = Binder.getCallingPid()
         if (callingPid == pid || host.isManager(callingUid)) return
-        throw denied(func, callingUid, callingPid, Denial.NotManager)
+        throw denied(func, callingUid, callingPid, NotManager)
     }
 
     private enum class Denial(val text: String, val what: ServerWhat) {
-        NoPermission("requires permission", ServerWhat.CALL_DENIED_NO_PERMISSION),
-        NotClient("is not an attached client", ServerWhat.CALL_DENIED_NOT_CLIENT),
-        NotManager("is not the manager", ServerWhat.CALL_DENIED_NOT_MANAGER),
-        NotOwner("does not own the package it names", ServerWhat.CALL_DENIED_NOT_OWNER),
+        NoPermission("requires permission", CALL_DENIED_NO_PERMISSION),
+        NotClient("is not an attached client", CALL_DENIED_NOT_CLIENT),
+        NotManager("is not the manager", CALL_DENIED_NOT_MANAGER),
+        NotOwner("does not own the package it names", CALL_DENIED_NOT_OWNER),
     }
 
     private fun denied(func: String, uid: Int, pid: Int, why: Denial): SecurityException {
@@ -92,7 +90,7 @@ public class ShizukuServer(
     private fun requireClient(): Client {
         val callingUid = Binder.getCallingUid()
         val client = clients.find(callingUid, Binder.getCallingPid())
-        if (client == null) Log.event(ServerEvent.of(ServerWhat.CALL_DENIED_NOT_CLIENT).withUid(callingUid))
+        if (client == null) Log.event(ServerEvent.of(CALL_DENIED_NOT_CLIENT).withUid(callingUid))
         return checkNotNull(client) { "Not an attached client" }
     }
 
@@ -169,9 +167,8 @@ public class ShizukuServer(
         if (callerIsServer()) return
         val client = requireClient()
         when {
-            client.allowed -> client.dispatchPermissionResult(requestCode, Grant.Allowed)
-            host.storedGrant(client.id.uid) == Grant.Denied ->
-                client.dispatchPermissionResult(requestCode, Grant.Denied)
+            client.allowed -> client.dispatchPermissionResult(requestCode, Allowed)
+            host.storedGrant(client.id.uid) == Denied -> client.dispatchPermissionResult(requestCode, Denied)
             else -> host.showPermissionConfirmation(client, requestCode)
         }
     }
@@ -180,7 +177,7 @@ public class ShizukuServer(
 
     override fun shouldShowRequestPermissionRationale(): Boolean {
         if (callerIsServer()) return true
-        return host.storedGrant(requireClient().id.uid) == Grant.Denied
+        return host.storedGrant(requireClient().id.uid) == Denied
     }
 
     override fun attachApplication(application: IShizukuApplication?, args: Bundle?) {
@@ -191,17 +188,17 @@ public class ShizukuServer(
     private fun attach(application: IShizukuApplication, request: AttachRequest) {
         val id = ClientId(Binder.getCallingUid(), Binder.getCallingPid())
         if (request.packageName !in PackageManagerApis.getPackagesForUidNoThrow(id.uid)) {
-            throw denied("attachApplication", id.uid, id.pid, Denial.NotOwner)
+            throw denied("attachApplication", id.uid, id.pid, NotOwner)
         }
-        val allowed = host.storedGrant(id.uid) == Grant.Allowed
+        val allowed = host.storedGrant(id.uid) == Allowed
         val client = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
-        Log.event(ServerEvent.of(ServerWhat.CLIENT_ATTACHED).withApp(request.packageName).withUid(id.uid))
+        Log.event(ServerEvent.of(CLIENT_ATTACHED).withApp(request.packageName).withUid(id.uid))
 
         val isManager = request.packageName == host.managerPackageName
         host.onAttached(client)
         // Libraries from 12.2.0 wrap binders the API 13 way but attach the old way; a server that answers them as API
         // 13 then misreads their transactRemote, so they are told this is API 12.
-        val version = if (request.api == ClientApi.Legacy) LEGACY_REPLY_VERSION else Protocol.SERVER_VERSION
+        val version = if (request.api == Legacy) LEGACY_REPLY_VERSION else Protocol.SERVER_VERSION
         val permission = if (client.allowed) ClientPermission.Granted else ClientPermission.Undecided
         val reply =
             BindReply(
@@ -211,9 +208,7 @@ public class ShizukuServer(
         try {
             application.bindApplication(reply.toBundle())
         } catch (e: android.os.RemoteException) {
-            Log.event(
-                ServerEvent.of(ServerWhat.CLIENT_BIND_FAILED).withApp(request.packageName).withUid(id.uid).withError(e)
-            )
+            Log.event(ServerEvent.of(CLIENT_BIND_FAILED).withApp(request.packageName).withUid(id.uid).withError(e))
         }
     }
 
@@ -230,7 +225,7 @@ public class ShizukuServer(
     ) {
         if (!callerIsManager()) return
         val decision = PermissionDecision.parse(data ?: return)
-        val allowed = decision.grant == Grant.Allowed
+        val allowed = decision.grant == Allowed
         Log.event(ServerEvent.of(decided(decision)).withUid(requestUid))
 
         // A one-time decision is the asking process's alone; a permanent one is every process of the app.
@@ -239,11 +234,11 @@ public class ShizukuServer(
             if (client.id.pid == requestPid) {
                 clients.setAllowed(client.id, allowed)
                 client.dispatchPermissionResult(requestCode, decision.grant)
-            } else if (decision.duration == GrantDuration.Permanent) {
+            } else if (decision.duration == Permanent) {
                 clients.setAllowed(client.id, allowed)
             }
         }
-        if (decision.duration == GrantDuration.Permanent) {
+        if (decision.duration == Permanent) {
             host.onPermanentDecision(requestUid, attached.map { it.packageName }, decision.grant)
         }
     }
@@ -257,17 +252,13 @@ public class ShizukuServer(
 
     private fun callerIsManager(): Boolean =
         host.isManager(Binder.getCallingUid()).also {
-            if (!it) Log.event(ServerEvent.of(ServerWhat.CALL_DENIED_NOT_MANAGER).withUid(Binder.getCallingUid()))
+            if (!it) Log.event(ServerEvent.of(CALL_DENIED_NOT_MANAGER).withUid(Binder.getCallingUid()))
         }
 
     private fun decided(decision: PermissionDecision): ServerWhat =
         when (decision.grant) {
-            Grant.Allowed ->
-                if (decision.duration == GrantDuration.Permanent) ServerWhat.PERMISSION_ALLOWED
-                else ServerWhat.PERMISSION_ALLOWED_ONCE
-            Grant.Denied ->
-                if (decision.duration == GrantDuration.Permanent) ServerWhat.PERMISSION_DENIED
-                else ServerWhat.PERMISSION_DENIED_ONCE
+            Allowed -> if (decision.duration == Permanent) PERMISSION_ALLOWED else PERMISSION_ALLOWED_ONCE
+            Denied -> if (decision.duration == Permanent) PERMISSION_DENIED else PERMISSION_DENIED_ONCE
         }
 
     // The calls only upstream Sui makes; this server is not Sui.
@@ -287,7 +278,7 @@ public class ShizukuServer(
                 val application = IShizukuApplication.Stub.asInterface(data.readStrongBinder())
                 val packageName = data.readString()
                 if (application != null && packageName != null) {
-                    attach(application, AttachRequest(packageName, ClientApi.Legacy))
+                    attach(application, AttachRequest(packageName, Legacy))
                 }
                 reply?.writeNoException()
                 true

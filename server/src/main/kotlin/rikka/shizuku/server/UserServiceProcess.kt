@@ -11,7 +11,6 @@ import android.os.UserHandleHidden
 import dev.rikka.tools.refine.Refine
 import kirizuku.log.Log
 import kirizuku.log.ServerEvent
-import kirizuku.log.ServerWhat
 
 /** The entry of a user service's own process: loads the app's class and makes its service. */
 public object UserServiceProcess {
@@ -22,7 +21,7 @@ public object UserServiceProcess {
     @JvmStatic
     public fun start(launch: UserServiceLaunch): Started? {
         fun failed(error: Throwable) =
-            Log.event(ServerEvent.of(ServerWhat.USER_SERVICE_LOAD_FAILED).withApp(launch.packageName).withError(error))
+            Log.event(ServerEvent.of(USER_SERVICE_LOAD_FAILED).withApp(launch.packageName).withError(error))
         return try {
             val systemContext = ActivityThread.systemMain().systemContext
             DdmHandleAppName.setAppName(launch.processName, 0)
@@ -37,7 +36,7 @@ public object UserServiceProcess {
             null
         } catch (e: PackageManager.NameNotFoundException) {
             Log.event(
-                ServerEvent.of(ServerWhat.USER_SERVICE_NOT_INSTALLED)
+                ServerEvent.of(USER_SERVICE_NOT_INSTALLED)
                     .withApp(launch.packageName)
                     .withUser(Uids.userId(launch.uid))
                     .withError(e)

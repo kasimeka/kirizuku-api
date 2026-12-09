@@ -50,7 +50,7 @@ class WriterTest {
         val start =
             ServerStart().apply {
                 manager = "moe.shizuku.privileged.api"
-                outcome = ServerOutcome.RUNNING
+                outcome = RUNNING
             }
         assertTrue(writer.started(lifetime, start))
         assertFalse("the start is written once", writer.started(lifetime, start))
@@ -68,7 +68,7 @@ class WriterTest {
     @Test
     fun everyOtherRecordIsTheLifetimesChild() {
         val lifetime = writer.open()
-        writer.event(lifetime, ServerEvent.of(ServerWhat.CLIENT_ATTACHED).withApp("com.example").withUid(10_123))
+        writer.event(lifetime, ServerEvent.of(CLIENT_ATTACHED).withApp("com.example").withUid(10_123))
         val line = file.readLines().last()
         assertEquals(lifetime.id.value.toString(), field(line, "parent_id"))
         assertEquals("client_attached", field(line, "what"))
@@ -78,7 +78,7 @@ class WriterTest {
 
     @Test
     fun theSharedFieldsAreFilledInAndAbsentOnesLeftOut() {
-        writer.event(null, ServerEvent.of(ServerWhat.CONFIG_WRITE_FAILED).withError(java.io.IOException()))
+        writer.event(null, ServerEvent.of(CONFIG_WRITE_FAILED).withError(java.io.IOException()))
         val line = file.readLines().single()
         assertTrue(line.startsWith("""{"event":"server_event","schema":1,"id":"""))
         assertEquals("server", field(line, "process"))
@@ -97,7 +97,7 @@ class WriterTest {
 
     @Test
     fun everyRecordIsMirroredAtItsLevelWithoutTheSpoolsState() {
-        writer.event(null, ServerEvent.of(ServerWhat.CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
         writer.ended(null, ServerExit.serviceGone("package", null))
         assertEquals(listOf(Level.INFO, Level.ERROR), logcat.written.map { it.first })
         logcat.written.forEach { (_, line) -> assertEquals(null, field(line, "logcat")) }
@@ -107,12 +107,12 @@ class WriterTest {
     @Test
     fun aMirrorIsPendingBeforeTheUnlockOrWhenLogcatRefusedIt() {
         unlocked = false
-        writer.event(null, ServerEvent.of(ServerWhat.CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
         unlocked = null
-        writer.event(null, ServerEvent.of(ServerWhat.CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
         unlocked = true
         logcat.accepting = false
-        writer.event(null, ServerEvent.of(ServerWhat.CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
         assertEquals(listOf("pending", "pending", "pending"), file.readLines().map { field(it, "logcat") })
         assertEquals(listOf("false", null, "true"), file.readLines().map { field(it, "user_unlocked") })
     }
@@ -123,7 +123,7 @@ class WriterTest {
             render(
                 environment,
                 Stamp(RecordId(1), null, 0, 0, null, null),
-                ServerEvent.of(ServerWhat.CLIENT_ATTACHED).withApp("a\"b\\c\nd\te\u0001"),
+                ServerEvent.of(CLIENT_ATTACHED).withApp("a\"b\\c\nd\te\u0001"),
             )
         assertTrue(line, line.contains(""""app":"a\"b\\c\nd\te\u0001""""))
         assertFalse(line.contains('\n'))

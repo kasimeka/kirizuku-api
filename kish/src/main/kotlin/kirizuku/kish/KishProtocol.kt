@@ -77,9 +77,9 @@ internal fun shellSetup(clientEnvironment: List<String>, clientDir: String?, ser
         } ?: Preserve.Adapted
     val environment =
         when (preserve) {
-            Preserve.Verbatim -> clientEnvironment
-            Preserve.ServerOwn -> null
-            Preserve.Adapted -> adapted(clientEnvironment, server)
+            Verbatim -> clientEnvironment
+            ServerOwn -> null
+            Adapted -> adapted(clientEnvironment, server)
         }
     val dir = clientDir?.takeIf(server.canEnter)?.let(WorkingDir::Client) ?: WorkingDir.Fallback(clientDir)
     return ShellSetup(environment, dir)
