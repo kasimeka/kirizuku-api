@@ -4,6 +4,8 @@ import android.os.Parcel
 import rikka.shizuku.protocol.Grant
 
 /** What the server that embeds [ShizukuServer] decides: who its manager is, and where permissions are kept. */
+// Every decision the embedder owns sits behind this one seam; splitting it would only scatter them.
+@Suppress("TooManyFunctions")
 public interface ServerHost {
     /** The manager's package: it attaches without asking for permission, and is told nothing about it. */
     public val managerPackageName: String
@@ -15,6 +17,9 @@ public interface ServerHost {
 
     /** The decision kept for [uid], or null when the user has not made one. */
     public fun storedGrant(uid: Int): Grant?
+
+    /** Whether [uid], an app other than the manager, may use the server now, whatever its grant. */
+    public fun accessFor(uid: Int): Access
 
     /** A client attached, the manager among them ([Client.packageName] is [managerPackageName]). */
     public fun onAttached(client: Client)

@@ -53,13 +53,17 @@ public enum class AppProcess {
 /** One user service the server keeps, from the moment it is asked for until it is removed. */
 public class UserServiceRecord
 internal constructor(
-    public val key: UserServiceKey,
-    public val versionCode: Int,
-    internal var lifetime: UserServiceLifetime,
+    options: UserServiceOptions,
+    /** The app that asked for it. */
+    public val uid: Int,
     onConnectionsGone: (UserServiceRecord) -> Unit,
     onStartTimeout: (UserServiceRecord) -> Unit,
     private val removeFromRegistry: (UserServiceRecord) -> Unit,
 ) {
+    public val key: UserServiceKey = options.id.key
+    public val versionCode: Int = options.versionCode
+    internal var lifetime: UserServiceLifetime = options.lifetime
+
     /** Removes the record if it is still kept: its service is destroyed, and its clients told. */
     public fun remove(): Unit = removeFromRegistry(this)
 
@@ -189,6 +193,14 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         records.values.filter { it.key.packageName == packageName }.forEach(::removeLocked)
     }
 
+    /** Removes the services of every app [mustGo] says may no longer have one; how many went. */
+    @Synchronized
+    public fun removeOwnedBy(mustGo: (uid: Int) -> Boolean): Int {
+        val gone = records.values.filter { mustGo(it.uid) }
+        gone.forEach(::removeLocked)
+        return gone.size
+    }
+
     /** The existing record when it serves [options]: same version, and alive or starting. */
     private fun reusable(existing: UserServiceRecord?, options: UserServiceOptions): UserServiceRecord? {
         existing ?: return null
@@ -210,9 +222,8 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
     private fun create(options: UserServiceOptions, packageInfo: PackageInfo, callingUid: Int): UserServiceRecord {
         val record =
             UserServiceRecord(
-                options.id.key,
-                options.versionCode,
-                options.lifetime,
+                options,
+                callingUid,
                 onConnectionsGone = ::onConnectionsGone,
                 onStartTimeout = {
                     Log.event(ServerEvent.UserServiceStartTimeout(it.key.packageName))

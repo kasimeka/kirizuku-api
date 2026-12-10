@@ -59,11 +59,36 @@ public class ShizukuServer(
         val denial =
             when {
                 callingUid == uid || host.isManager(callingUid) -> null
-                client != null -> if (client.allowed) null else Denial.NoPermission
-                host.hasRuntimePermission(callingUid, callingPid) -> null
-                else -> Denial.NotClient
+                else ->
+                    refusal(host.accessFor(callingUid))
+                        ?: when {
+                            client != null -> if (client.allowed) null else Denial.NoPermission
+                            host.hasRuntimePermission(callingUid, callingPid) -> null
+                            else -> Denial.NotClient
+                        }
             }
         denial?.let { throw denied(func, callingUid, callingPid, it) }
+    }
+
+    private fun refusal(access: Access): Denial? =
+        when (access) {
+            Access.Open -> null
+            Access.Paused -> Denial.Paused
+            Access.UserBlocked -> Denial.UserBlocked
+        }
+
+    /** Allowed and not held back: what an app is told about its own permission. */
+    private fun mayUse(client: Client): Boolean = client.allowed && host.accessFor(client.id.uid) == Access.Open
+
+    /**
+     * The host changed who may use the server: the services of apps that may no longer are stopped. The manager's are
+     * kept, as kirizuku's own features run in them.
+     */
+    public fun onAccessChanged() {
+        val stopped = userServices.removeOwnedBy { owner ->
+            owner != uid && !host.isManager(owner) && host.accessFor(owner) != Access.Open
+        }
+        if (stopped > 0) Log.event(ServerEvent.UserServicesStopped(stopped))
     }
 
     /** Lets the call through when it comes from the server or the manager. */
@@ -79,6 +104,8 @@ public class ShizukuServer(
         NotClient("is not an attached client", ServerEvent::CallDeniedNotClient),
         NotManager("is not the manager", ServerEvent::CallDeniedNotManager),
         NotOwner("does not own the package it names", ServerEvent::CallDeniedNotOwner),
+        Paused("is held back: app access is paused", ServerEvent::CallDeniedPaused),
+        UserBlocked("runs in a user or profile that is not served", ServerEvent::CallDeniedUserBlocked),
     }
 
     private fun denied(func: String, uid: Int, pid: Int, why: Denial): SecurityException {
@@ -166,13 +193,15 @@ public class ShizukuServer(
         if (callerIsServer()) return
         val client = requireClient()
         when {
+            // Held back, it is not asked: the answer would be one it cannot act on.
+            host.accessFor(client.id.uid) != Access.Open -> client.dispatchPermissionResult(requestCode, Denied)
             client.allowed -> client.dispatchPermissionResult(requestCode, Allowed)
             host.storedGrant(client.id.uid) == Denied -> client.dispatchPermissionResult(requestCode, Denied)
             else -> host.showPermissionConfirmation(client, requestCode)
         }
     }
 
-    override fun checkSelfPermission(): Boolean = callerIsServer() || requireClient().allowed
+    override fun checkSelfPermission(): Boolean = callerIsServer() || mayUse(requireClient())
 
     override fun shouldShowRequestPermissionRationale(): Boolean {
         if (callerIsServer()) return true
@@ -189,6 +218,9 @@ public class ShizukuServer(
         if (request.packageName !in PackageManagerApis.getPackagesForUidNoThrow(id.uid)) {
             throw denied("attachApplication", id.uid, id.pid, NotOwner)
         }
+        if (!host.isManager(id.uid) && host.accessFor(id.uid) == Access.UserBlocked) {
+            throw denied("attachApplication", id.uid, id.pid, Denial.UserBlocked)
+        }
         val allowed = host.storedGrant(id.uid) == Allowed
         val client = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
         Log.event(ServerEvent.ClientAttached(request.packageName, id.uid))
@@ -198,7 +230,7 @@ public class ShizukuServer(
         // Libraries from 12.2.0 wrap binders the API 13 way but attach the old way; a server that answers them as API
         // 13 then misreads their transactRemote, so they are told this is API 12.
         val version = if (request.api == Legacy) LEGACY_REPLY_VERSION else Protocol.SERVER_VERSION
-        val permission = if (client.allowed) ClientPermission.Granted else ClientPermission.Undecided
+        val permission = if (mayUse(client)) ClientPermission.Granted else ClientPermission.Undecided
         val reply =
             BindReply(
                 ServerInfo(uid, version, Protocol.SERVER_PATCH_VERSION, seLinuxContext),

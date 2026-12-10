@@ -64,6 +64,18 @@ private constructor(
 
     public class CallDeniedNotOwner(uid: Int) : ServerEvent(CALL_DENIED_NOT_OWNER, uid = uid)
 
+    public class CallDeniedPaused(uid: Int) : ServerEvent(CALL_DENIED_PAUSED, uid = uid)
+
+    public class CallDeniedUserBlocked(uid: Int) : ServerEvent(CALL_DENIED_USER_BLOCKED, uid = uid)
+
+    public data object AccessPaused : ServerEvent(ACCESS_PAUSED)
+
+    public data object AccessResumed : ServerEvent(ACCESS_RESUMED)
+
+    public data object UserAccessChanged : ServerEvent(USER_ACCESS_CHANGED)
+
+    public class UserServicesStopped(count: Int) : ServerEvent(USER_SERVICES_STOPPED, count = count)
+
     public class PermissionAllowed(uid: Int) : ServerEvent(PERMISSION_ALLOWED, uid = uid)
 
     public class PermissionAllowedOnce(uid: Int) : ServerEvent(PERMISSION_ALLOWED_ONCE, uid = uid)
@@ -203,6 +215,12 @@ public enum class ServerWhat(public val text: String, public val failed: Boolean
     CALL_DENIED_NOT_CLIENT("an app called the server without attaching first", failed = true),
     CALL_DENIED_NOT_MANAGER("an app made a call only kirizuku may make", failed = true),
     CALL_DENIED_NOT_OWNER("an app attached under a package that is not its own", failed = true),
+    CALL_DENIED_PAUSED("an app called the server while app access was paused"),
+    CALL_DENIED_USER_BLOCKED("an app in a user or profile that is not served called the server"),
+    ACCESS_PAUSED("app access was paused"),
+    ACCESS_RESUMED("app access was resumed"),
+    USER_ACCESS_CHANGED("which users and profiles are served changed"),
+    USER_SERVICES_STOPPED("apps' services were stopped: those apps may no longer use the server"),
     PERMISSION_ALLOWED("an app was allowed"),
     PERMISSION_ALLOWED_ONCE("an app was allowed this once"),
     PERMISSION_DENIED("an app was denied"),
