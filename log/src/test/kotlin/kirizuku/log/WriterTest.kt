@@ -47,11 +47,7 @@ class WriterTest {
     fun theLifetimeOpensWithABegunAndTheStartSharesItsId() {
         val lifetime = writer.open()
         clock.uptimeMs += 700
-        val start =
-            ServerStart().apply {
-                manager = "moe.shizuku.privileged.api"
-                outcome = RUNNING
-            }
+        val start = ServerStart.Running("moe.shizuku.privileged.api", 1_200, Listing(1, 300, whileLocked = true), 3, 1)
         assertTrue(writer.started(lifetime, start))
         assertFalse("the start is written once", writer.started(lifetime, start))
 
@@ -63,12 +59,46 @@ class WriterTest {
         assertEquals("700", field(written, "duration_ms"))
         assertEquals("running", field(written, "outcome"))
         assertEquals("info", field(written, "level"))
+        assertEquals("1200", field(written, "services_wait_ms"))
+        assertEquals("300", field(written, "packages"))
+        assertEquals("true", field(written, "listed_while_locked"))
+        assertEquals("3", field(written, "clients_handed"))
+        assertEquals("1", field(written, "clients_not_handed"))
+        assertEquals(null, field(written, "error"))
     }
+
+    @Test
+    fun aStartWithNoManagerHasItsListingButNoClients() {
+        writer.event(null, ServerStart.ManagerMissing(null, 900, Listing(2, 10, whileLocked = false)))
+        val line = file.readLines().single()
+        assertEquals("manager_missing", field(line, "outcome"))
+        assertEquals("error", field(line, "level"))
+        assertEquals("900", field(line, "services_wait_ms"))
+        assertEquals("false", field(line, "listed_while_locked"))
+        listOf("manager", "clients_handed", "clients_not_handed", "error").forEach {
+            assertEquals("$it is absent", null, field(line, it))
+        }
+    }
+
+    @Test
+    fun aStubRecordIsWrittenAsTheStubs() {
+        val stub = Writer(environment.copyAs(ProcessKind.STUB), { null }, logcat, null, clock)
+        stub.event(null, StubForward.Forwarded(StubVia.AUTOMATION, "a.START", "b"))
+        val line = logcat.written.single().second
+        assertEquals("stub_forward", field(line, "event"))
+        assertEquals("stub", field(line, "process"))
+        assertEquals("automation", field(line, "via"))
+        assertEquals("forwarded", field(line, "outcome"))
+        assertEquals("b", field(line, "target"))
+    }
+
+    private fun Environment.copyAs(process: ProcessKind) =
+        Environment(pid, app, apiLevel, abi, device, buildFingerprint, process)
 
     @Test
     fun everyOtherRecordIsTheLifetimesChild() {
         val lifetime = writer.open()
-        writer.event(lifetime, ServerEvent.of(CLIENT_ATTACHED).withApp("com.example").withUid(10_123))
+        writer.event(lifetime, ServerEvent.ClientAttached("com.example", 10_123))
         val line = file.readLines().last()
         assertEquals(lifetime.id.value.toString(), field(line, "parent_id"))
         assertEquals("client_attached", field(line, "what"))
@@ -78,7 +108,7 @@ class WriterTest {
 
     @Test
     fun theSharedFieldsAreFilledInAndAbsentOnesLeftOut() {
-        writer.event(null, ServerEvent.of(CONFIG_WRITE_FAILED).withError(java.io.IOException()))
+        writer.event(null, ServerEvent.ConfigWriteFailed(java.io.IOException()))
         val line = file.readLines().single()
         assertTrue(line.startsWith("""{"event":"server_event","schema":1,"id":"""))
         assertEquals("server", field(line, "process"))
@@ -97,7 +127,7 @@ class WriterTest {
 
     @Test
     fun everyRecordIsMirroredAtItsLevelWithoutTheSpoolsState() {
-        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.UnlockWait)
         writer.ended(null, ServerExit.serviceGone("package", null))
         assertEquals(listOf(Level.INFO, Level.ERROR), logcat.written.map { it.first })
         logcat.written.forEach { (_, line) -> assertEquals(null, field(line, "logcat")) }
@@ -107,12 +137,12 @@ class WriterTest {
     @Test
     fun aMirrorIsPendingBeforeTheUnlockOrWhenLogcatRefusedIt() {
         unlocked = false
-        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.UnlockWait)
         unlocked = null
-        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.UnlockWait)
         unlocked = true
         logcat.accepting = false
-        writer.event(null, ServerEvent.of(CLIENT_ATTACHED))
+        writer.event(null, ServerEvent.UnlockWait)
         assertEquals(listOf("pending", "pending", "pending"), file.readLines().map { field(it, "logcat") })
         assertEquals(listOf("false", null, "true"), file.readLines().map { field(it, "user_unlocked") })
     }
@@ -123,7 +153,7 @@ class WriterTest {
             render(
                 environment,
                 Stamp(RecordId(1), null, 0, 0, null, null),
-                ServerEvent.of(CLIENT_ATTACHED).withApp("a\"b\\c\nd\te\u0001"),
+                ServerEvent.ClientAttached("a\"b\\c\nd\te\u0001", 10_123),
             )
         assertTrue(line, line.contains(""""app":"a\"b\\c\nd\te\u0001""""))
         assertFalse(line.contains('\n'))
@@ -142,10 +172,11 @@ class WriterTest {
     @Test
     fun aFailedStartIsWrittenAsFailedWithItsErrorClass() {
         val lifetime = writer.open()
-        val start = ServerStart()
-        start.fail(IllegalStateException())
-        assertTrue(writer.started(lifetime, start))
-        assertEquals("failed", field(file.readLines().last(), "outcome"))
-        assertEquals("java.lang.IllegalStateException", field(file.readLines().last(), "error"))
+        assertTrue(writer.started(lifetime, ServerStart.Failed("moe.shizuku.privileged.api", IllegalStateException())))
+        val line = file.readLines().last()
+        assertEquals("failed", field(line, "outcome"))
+        assertEquals("java.lang.IllegalStateException", field(line, "error"))
+        assertEquals("moe.shizuku.privileged.api", field(line, "manager"))
+        assertEquals(null, field(line, "clients_handed"))
     }
 }

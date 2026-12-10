@@ -22,7 +22,7 @@ internal class RemoteProcess(private val process: Process, owner: IBinder?) : IR
             owner?.linkToDeath(
                 {
                     if (alive()) {
-                        Log.event(ServerEvent.of(PROCESS_OWNER_DIED))
+                        Log.event(ServerEvent.ProcessOwnerDied)
                         process.destroy()
                     }
                 },

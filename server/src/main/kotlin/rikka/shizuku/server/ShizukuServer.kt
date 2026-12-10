@@ -13,7 +13,6 @@ import java.io.IOException
 import kirizuku.kish.KishService
 import kirizuku.log.Log
 import kirizuku.log.ServerEvent
-import kirizuku.log.ServerWhat
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuApplication
 import moe.shizuku.server.IShizukuService
@@ -48,7 +47,7 @@ public class ShizukuServer(
         } catch (
             // A device without SELinux, or one whose policy hides the context, has none to report.
             @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
-            Log.event(ServerEvent.of(SELINUX_CONTEXT_MISSING).withError(e))
+            Log.event(ServerEvent.SelinuxContextMissing(e))
             null
         }
 
@@ -75,22 +74,22 @@ public class ShizukuServer(
         throw denied(func, callingUid, callingPid, NotManager)
     }
 
-    private enum class Denial(val text: String, val what: ServerWhat) {
-        NoPermission("requires permission", CALL_DENIED_NO_PERMISSION),
-        NotClient("is not an attached client", CALL_DENIED_NOT_CLIENT),
-        NotManager("is not the manager", CALL_DENIED_NOT_MANAGER),
-        NotOwner("does not own the package it names", CALL_DENIED_NOT_OWNER),
+    private enum class Denial(val text: String, val event: (uid: Int) -> ServerEvent) {
+        NoPermission("requires permission", ServerEvent::CallDeniedNoPermission),
+        NotClient("is not an attached client", ServerEvent::CallDeniedNotClient),
+        NotManager("is not the manager", ServerEvent::CallDeniedNotManager),
+        NotOwner("does not own the package it names", ServerEvent::CallDeniedNotOwner),
     }
 
     private fun denied(func: String, uid: Int, pid: Int, why: Denial): SecurityException {
-        Log.event(ServerEvent.of(why.what).withUid(uid))
+        Log.event(why.event(uid))
         return SecurityException("Permission Denial: $func from uid=$uid, pid=$pid ${why.text}")
     }
 
     private fun requireClient(): Client {
         val callingUid = Binder.getCallingUid()
         val client = clients.find(callingUid, Binder.getCallingPid())
-        if (client == null) Log.event(ServerEvent.of(CALL_DENIED_NOT_CLIENT).withUid(callingUid))
+        if (client == null) Log.event(ServerEvent.CallDeniedNotClient(callingUid))
         return checkNotNull(client) { "Not an attached client" }
     }
 
@@ -192,7 +191,7 @@ public class ShizukuServer(
         }
         val allowed = host.storedGrant(id.uid) == Allowed
         val client = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
-        Log.event(ServerEvent.of(CLIENT_ATTACHED).withApp(request.packageName).withUid(id.uid))
+        Log.event(ServerEvent.ClientAttached(request.packageName, id.uid))
 
         val isManager = request.packageName == host.managerPackageName
         host.onAttached(client)
@@ -208,7 +207,7 @@ public class ShizukuServer(
         try {
             application.bindApplication(reply.toBundle())
         } catch (e: android.os.RemoteException) {
-            Log.event(ServerEvent.of(CLIENT_BIND_FAILED).withApp(request.packageName).withUid(id.uid).withError(e))
+            Log.event(ServerEvent.ClientBindFailed(request.packageName, id.uid, e))
         }
     }
 
@@ -226,7 +225,7 @@ public class ShizukuServer(
         if (!callerIsManager()) return
         val decision = PermissionDecision.parse(data ?: return)
         val allowed = decision.grant == Allowed
-        Log.event(ServerEvent.of(decided(decision)).withUid(requestUid))
+        Log.event(decided(decision, requestUid))
 
         // A one-time decision is the asking process's alone; a permanent one is every process of the app.
         val attached = clients.ofUid(requestUid)
@@ -252,13 +251,17 @@ public class ShizukuServer(
 
     private fun callerIsManager(): Boolean =
         host.isManager(Binder.getCallingUid()).also {
-            if (!it) Log.event(ServerEvent.of(CALL_DENIED_NOT_MANAGER).withUid(Binder.getCallingUid()))
+            if (!it) Log.event(ServerEvent.CallDeniedNotManager(Binder.getCallingUid()))
         }
 
-    private fun decided(decision: PermissionDecision): ServerWhat =
+    private fun decided(decision: PermissionDecision, uid: Int): ServerEvent =
         when (decision.grant) {
-            Allowed -> if (decision.duration == Permanent) PERMISSION_ALLOWED else PERMISSION_ALLOWED_ONCE
-            Denied -> if (decision.duration == Permanent) PERMISSION_DENIED else PERMISSION_DENIED_ONCE
+            Allowed ->
+                if (decision.duration == Permanent) ServerEvent.PermissionAllowed(uid)
+                else ServerEvent.PermissionAllowedOnce(uid)
+            Denied ->
+                if (decision.duration == Permanent) ServerEvent.PermissionDenied(uid)
+                else ServerEvent.PermissionDeniedOnce(uid)
         }
 
     // The calls only upstream Sui makes; this server is not Sui.

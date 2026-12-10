@@ -29,7 +29,7 @@ public data class Client(
                 PermissionDecision(grant, Permanent).toBundle(),
             )
         } catch (e: RemoteException) {
-            Log.event(ServerEvent.of(PERMISSION_RESULT_UNDELIVERED).withApp(packageName).withUid(id.uid).withError(e))
+            Log.event(ServerEvent.PermissionResultUndelivered(packageName, id.uid, e))
         }
     }
 }
@@ -79,7 +79,7 @@ public class Clients {
         try {
             binder.linkToDeath(death, 0)
         } catch (_: RemoteException) {
-            Log.event(ServerEvent.of(CLIENT_DIED_ATTACHING).withApp(packageName).withUid(id.uid))
+            Log.event(ServerEvent.ClientDiedAttaching(packageName, id.uid))
             death.binderDied()
             return null
         }

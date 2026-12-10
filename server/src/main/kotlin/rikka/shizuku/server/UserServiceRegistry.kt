@@ -161,7 +161,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             val record = records.values.find { it.token == token }
             if (record == null || record.state != Starting) {
                 // A process for a record that timed out, was replaced or removed: it is told what it would have been.
-                Log.event(ServerEvent.of(USER_SERVICE_UNEXPECTED))
+                Log.event(ServerEvent.UserServiceUnexpected)
                 destroy(service)
                 return
             }
@@ -170,7 +170,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             try {
                 service.linkToDeath(death, 0)
             } catch (_: RemoteException) {
-                Log.event(ServerEvent.of(USER_SERVICE_DIED_ATTACHING).withApp(record.key.packageName))
+                Log.event(ServerEvent.UserServiceDiedAttaching(record.key.packageName))
                 removeLocked(record)
                 return
             }
@@ -199,7 +199,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 Removed -> false
             }
         if (existing.versionCode != options.versionCode || !alive) {
-            Log.event(ServerEvent.of(USER_SERVICE_REPLACED).withApp(existing.key.packageName))
+            Log.event(ServerEvent.UserServiceReplaced(existing.key.packageName))
             removeLocked(existing)
             return null
         }
@@ -215,7 +215,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 options.lifetime,
                 onConnectionsGone = ::onConnectionsGone,
                 onStartTimeout = {
-                    Log.event(ServerEvent.of(USER_SERVICE_START_TIMEOUT).withApp(it.key.packageName))
+                    Log.event(ServerEvent.UserServiceStartTimeout(it.key.packageName))
                     remove(it)
                 },
                 removeFromRegistry = ::remove,
@@ -237,13 +237,11 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             if (options.use32BitAppProcess && Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()) AppProcess.ThirtyTwoBit
             else AppProcess.Default
         val command = host.startCommand(launch, appProcess)
-        Log.event(ServerEvent.of(USER_SERVICE_STARTING).withApp(record.key.packageName))
+        Log.event(ServerEvent.UserServiceStarting(record.key.packageName))
         try {
             launcher.execute { start(record, command) }
         } catch (_: RejectedExecutionException) {
-            Log.event(
-                ServerEvent.of(USER_SERVICE_QUEUE_FULL).withApp(record.key.packageName).withCount(MAX_PENDING_STARTS)
-            )
+            Log.event(ServerEvent.UserServiceQueueFull(record.key.packageName, MAX_PENDING_STARTS))
             removeLocked(record)
         }
         return record
@@ -254,9 +252,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val exitCode = runShell(command)
         if (exitCode != 0) {
             // Null was recorded where it was decided: the shell could not run, or did not finish.
-            exitCode?.let {
-                Log.event(ServerEvent.of(USER_SERVICE_SHELL_FAILED).withApp(record.key.packageName).withExitCode(it))
-            }
+            exitCode?.let { Log.event(ServerEvent.UserServiceShellFailed(record.key.packageName, it)) }
             remove(record)
         }
     }
@@ -267,7 +263,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             // No output is read, so none is kept: the service's process would block on a full pipe.
             awaitShell(Runtime.getRuntime().exec(arrayOf(SHELL, "-c", "exec </dev/null >/dev/null 2>&1; $command")))
         } catch (e: IOException) {
-            Log.event(ServerEvent.of(USER_SERVICE_SHELL_UNAVAILABLE).withError(e))
+            Log.event(ServerEvent.UserServiceShellUnavailable(e))
             null
         }
 
@@ -284,14 +280,14 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             }
         }
         sh.destroy()
-        Log.event(ServerEvent.of(USER_SERVICE_SHELL_TIMED_OUT))
+        Log.event(ServerEvent.UserServiceShellTimedOut)
         return null
     }
 
     private fun onConnectionsGone(record: UserServiceRecord) {
         synchronized(this) {
             if (record.lifetime == WhileBound && record.connections.registeredCallbackCount == 0) {
-                Log.event(ServerEvent.of(USER_SERVICE_UNBOUND).withApp(record.key.packageName))
+                Log.event(ServerEvent.UserServiceUnbound(record.key.packageName))
                 removeLocked(record)
             }
         }
@@ -313,7 +309,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         record.broadcast { it.died() }
         record.connections.kill()
         host.onRecordRemoved(record)
-        Log.event(ServerEvent.of(USER_SERVICE_REMOVED).withApp(record.key.packageName))
+        Log.event(ServerEvent.UserServiceRemoved(record.key.packageName))
     }
 
     /** The package [packageName] if it belongs to [callingUid]'s app; throws otherwise. */

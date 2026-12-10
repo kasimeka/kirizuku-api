@@ -20,8 +20,7 @@ public object UserServiceProcess {
     /** The service [launch] names, or null when the app's class cannot be loaded or made. */
     @JvmStatic
     public fun start(launch: UserServiceLaunch): Started? {
-        fun failed(error: Throwable) =
-            Log.event(ServerEvent.of(USER_SERVICE_LOAD_FAILED).withApp(launch.packageName).withError(error))
+        fun failed(error: Throwable) = Log.event(ServerEvent.UserServiceLoadFailed(launch.packageName, error))
         return try {
             val systemContext = ActivityThread.systemMain().systemContext
             DdmHandleAppName.setAppName(launch.processName, 0)
@@ -35,12 +34,7 @@ public object UserServiceProcess {
             failed(e)
             null
         } catch (e: PackageManager.NameNotFoundException) {
-            Log.event(
-                ServerEvent.of(USER_SERVICE_NOT_INSTALLED)
-                    .withApp(launch.packageName)
-                    .withUser(Uids.userId(launch.uid))
-                    .withError(e)
-            )
+            Log.event(ServerEvent.UserServiceNotInstalled(launch.packageName, Uids.userId(launch.uid), e))
             null
         } catch (e: LinkageError) {
             failed(e)

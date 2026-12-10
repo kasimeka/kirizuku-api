@@ -11,45 +11,47 @@ public fun interface UserUnlocked {
 }
 
 /**
- * The server's only log: records in kirizuku's schema, each spooled and mirrored to logcat as it is written. Until
- * [init] it mirrors only, as in a user service's process, which has no spool.
+ * The only log of kirizuku's processes outside the app (the server, its user services, the stub app): records in
+ * kirizuku's schema, each spooled and mirrored to logcat as it is written. Until [init] it mirrors only, as in a user
+ * service's process, which has no spool.
  */
 public object Log {
     /** The writer and the lifetime it opened, replaced together so no record sees one without the other. */
     private class Sink(val writer: Writer, val lifetime: Lifetime?)
 
-    @Volatile private var sink = Sink(Writer(Environment.current(null), { null }, AndroidLogcat, null), null)
+    @Volatile private var sink = mirroring(Environment.current(null))
 
     /** Once, first thing in the server's main: opens the server's lifetime with a `begun` record. */
-    @JvmStatic
     public fun init(environment: Environment, unlocked: UserUnlocked, spool: File) {
         val opened = Writer(environment, unlocked, AndroidLogcat, SpoolFile(spool) { Os.chmod(it.path, OWNER_ONLY) })
         sink = Sink(opened, opened.open())
     }
 
+    /** For a process with no spool and no lifetime of its own, such as the stub app's: records go to logcat only. */
+    public fun initMirrorOnly(environment: Environment) {
+        sink = mirroring(environment)
+    }
+
+    private fun mirroring(environment: Environment) = Sink(Writer(environment, { null }, AndroidLogcat, null), null)
+
     /** A record of the server's lifetime, linked to it. */
-    @JvmStatic
-    public fun event(record: ServerRecord) {
+    public fun event(record: Record) {
         val current = sink
         current.writer.event(current.lifetime, record)
     }
 
     /** Writes [start] once; false when it was written already. */
-    @JvmStatic
     public fun started(start: ServerStart): Boolean {
         val current = sink
         return current.writer.started(current.lifetime, start)
     }
 
     /** A throw out of main: the start's failure while it runs, a crash after. */
-    @JvmStatic
-    public fun crashed(start: ServerStart, error: Throwable) {
-        start.fail(error)
-        if (!started(start)) ended(ServerExit.crashed(error))
+    public fun crashed(manager: String?, error: Throwable) {
+        if (!started(ServerStart.Failed(manager, error))) ended(ServerExit.crashed(error))
     }
 
     /** How the server ends, with how long it ran. */
-    @JvmStatic
     public fun ended(exit: ServerExit) {
         val current = sink
         current.writer.ended(current.lifetime, exit)
@@ -90,7 +92,7 @@ internal class Writer(
         return lifetime
     }
 
-    fun event(lifetime: Lifetime?, record: ServerRecord) = write(RecordId.next(), lifetime?.id, record, null)
+    fun event(lifetime: Lifetime?, record: Record) = write(RecordId.next(), lifetime?.id, record, null)
 
     fun started(lifetime: Lifetime?, start: ServerStart): Boolean {
         if (lifetime == null) {
@@ -105,7 +107,7 @@ internal class Writer(
     fun ended(lifetime: Lifetime?, exit: ServerExit) =
         write(RecordId.next(), lifetime?.id, exit, lifetime?.let { clock.uptimeMs() - it.openedAtMs })
 
-    private fun write(id: RecordId, parent: RecordId?, record: ServerRecord, durationMs: Long?) {
+    private fun write(id: RecordId, parent: RecordId?, record: Record, durationMs: Long?) {
         // Asked before the lock: answering may itself log.
         val unlockedNow = unlocked.read()
         synchronized(this) {
