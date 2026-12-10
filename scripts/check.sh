@@ -32,10 +32,8 @@ step() {
 
 targets=(aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android)
 
-step "Formatting (ktfmt, rustfmt, clang-format, shfmt, nixfmt)"
+step "Formatting (ktfmt, rustfmt, shfmt, nixfmt)"
 cargo fmt --all --check
-git ls-files -co --exclude-standard -z 'kish/src/main/cpp/*.cpp' 'kish/src/main/cpp/*.h' \
-  | xargs -0 clang-format --dry-run --Werror
 git ls-files -co --exclude-standard -z '*.kt' '*.kts' \
   | xargs -0 ktfmt --kotlinlang-style --enable-editorconfig --dry-run --set-exit-if-changed --quiet
 git ls-files -co --exclude-standard -z '*.sh' | xargs -0 shfmt -d

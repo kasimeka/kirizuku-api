@@ -90,7 +90,7 @@ gradle connectedAndroidTest    # the tests that need a device (Parcel, class loa
 
 `scripts/check.sh` runs:
 
-- the formatters in check mode: ktfmt, rustfmt, clang-format, shfmt, nixfmt;
+- the formatters in check mode: ktfmt, rustfmt, shfmt, nixfmt;
 - shellcheck;
 - clippy at its strict groups for every ABI and the host tests, the Rust host tests, cargo deny and cargo machete;
 - detekt with every rule, Android lint with every check as an error, and the unit tests;

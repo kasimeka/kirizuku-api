@@ -54,15 +54,6 @@
           sdk = android.androidsdk;
           sdkRoot = "${sdk}/libexec/android-sdk";
           ndkRoot = "${sdkRoot}/ndk/29.0.14206865";
-          # The NDK ships its host tools for x86_64 only (Rosetta on Apple silicon).
-          ndkHost = if pkgs.stdenv.hostPlatform.isDarwin then "darwin" else "linux";
-          ndkBin = "${ndkRoot}/toolchains/llvm/prebuilt/${ndkHost}-x86_64/bin";
-          # The NDK's own clang-format, the same LLVM as the NDK's compiler. A package of its own, so it comes before
-          # the stdenv's clang tools on PATH.
-          ndkClangTools = pkgs.runCommand "ndk-clang-tools" { } ''
-            mkdir -p $out/bin
-            ln -s ${ndkBin}/clang-format $out/bin/
-          '';
         in
         {
           default = pkgs.mkShell {
@@ -80,7 +71,6 @@
               pkgs.cargo-deny
               pkgs.cargo-machete
               # Linters and formatters (README, "Checks")
-              ndkClangTools
               pkgs.detekt
               pkgs.ktfmt
               pkgs.shellcheck
