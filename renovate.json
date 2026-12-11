@@ -39,12 +39,9 @@
   },
   "packageRules": [
     {
-      "description": "Keep Renovate itself floating on latest; pin everything else",
+      "description": "GITHUB_TOKEN cannot modify .github/workflows/*; keep Actions pinned manually",
       "matchManagers": [
         "github-actions"
-      ],
-      "matchDepNames": [
-        "renovatebot/github-action"
       ],
       "enabled": false
     },
