@@ -1,0 +1,116 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    ":dependencyDashboard",
+    ":enableVulnerabilityAlertsWithLabel(security)",
+    "security:openssf-scorecard",
+    "replacements:all",
+    "workarounds:all"
+  ],
+  "osvVulnerabilityAlerts": true,
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "separateMajorMinor": true,
+  "separateMultipleMajor": true,
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 4,
+  "automerge": false,
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on Monday"
+    ],
+    "automerge": false
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "security"
+    ],
+    "minimumReleaseAge": "0 days",
+    "schedule": [
+      "at any time"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Keep Renovate itself floating on latest; pin everything else",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "renovatebot/github-action"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Security advisories bypass grouping and cooldown immediately",
+      "matchCurrentVersion": "/.*/",
+      "isVulnerabilityAlert": true,
+      "groupName": null,
+      "minimumReleaseAge": "0 days",
+      "schedule": [
+        "at any time"
+      ],
+      "addLabels": [
+        "security"
+      ]
+    },
+    {
+      "description": "Group Android/Kotlin build toolchain non-major updates",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "/^com\\.android\\.tools\\.build:/",
+        "/^com\\.android\\.(application|library)$/",
+        "/^org\\.jetbrains\\.kotlin/"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "android-build-toolchain",
+      "groupSlug": "android-build-toolchain"
+    },
+    {
+      "description": "Group remaining Gradle non-major updates",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "gradle-minor-patch",
+      "groupSlug": "gradle-minor-patch"
+    },
+    {
+      "description": "Group Rust Cargo crate non-major updates",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "rust-crates",
+      "groupSlug": "rust-crates"
+    },
+    {
+      "description": "Group Nix flake inputs weekly",
+      "matchManagers": [
+        "nix"
+      ],
+      "groupName": "nix-flake-inputs",
+      "groupSlug": "nix-flake-inputs",
+      "schedule": [
+        "before 6am on Monday"
+      ]
+    }
+  ]
+}
