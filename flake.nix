@@ -42,7 +42,7 @@
           };
 
           android = androidEnv.composeAndroidPackages {
-            platformVersions = [ "37" ];
+            platformVersions = [ "37.1" ];
             buildToolsVersions = [ "36.0.0" ];
             cmakeVersions = [ "3.22.1" ];
             includeNDK = true;

@@ -16,7 +16,11 @@ subprojects {
     pluginManager.withPlugin("com.android.library") {
         extensions.configure<LibraryExtension> {
             namespace = "kirizuku.api.${project.name}"
-            compileSdk = 37
+            compileSdk {
+                version = release(37) {
+                    minorApiLevel = 1
+                }
+            }
             buildToolsVersion = "36.0.0"
             defaultConfig {
                 minSdk = 24
