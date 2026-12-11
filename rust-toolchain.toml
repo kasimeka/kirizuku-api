@@ -1,5 +1,5 @@
 [toolchain]
-channel = "nightly-2026-12-08"
+channel = "nightly-2026-12-09"
 profile = "minimal"
 components = ["clippy", "rustfmt", "rust-src", "rust-analyzer"]
 # The APK's ABIs, as Corrosion names them under AGP.
