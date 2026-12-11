@@ -35,7 +35,7 @@ public data class Client(
 }
 
 /** The attached clients, each until its process dies. */
-public class Clients {
+public class Clients(private val onClientDied: (ClientId) -> Unit = {}) {
     /** A client and the link that removes it when its process dies. */
     private class Entry(val client: Client, val death: IBinder.DeathRecipient)
 
@@ -61,7 +61,16 @@ public class Clients {
         val death =
             object : IBinder.DeathRecipient {
                 override fun binderDied() {
-                    byId.computeIfPresent(id) { _, current -> current.takeUnless { it.death === this } }
+                    var removed = false
+                    byId.computeIfPresent(id) { _, current ->
+                        if (current.death === this) {
+                            removed = true
+                            null
+                        } else {
+                            current
+                        }
+                    }
+                    if (removed) onClientDied(id)
                 }
             }
         var replaced: Entry? = null

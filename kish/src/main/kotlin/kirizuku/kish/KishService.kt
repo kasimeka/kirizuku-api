@@ -64,7 +64,10 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
         try {
             check(shells.size < MAX_SHELLS) { "$MAX_SHELLS shells are running already" }
             val args = data.createStringArray().orEmpty().asList()
-            val setup = shellSetup(data.createStringArray().orEmpty().asList(), data.readString(), server)
+            val env = data.createStringArray().orEmpty().asList()
+            val dir = data.readString()
+            checkShellArgsBounds(args, env, dir)
+            val setup = shellSetup(env, dir, server)
             val owner = caller()
             // A client that creates another shell leaves its first to run out on its own.
             shells[owner] = KishHost.start(args, setup, ttys, streams) { forget(owner, it) }
@@ -82,6 +85,11 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
         return shell.awaitExit(EXIT_WAIT_MILLIS)?.also { shells.remove(owner, shell) }
     }
 
+    /** Terminates and drops any shell owned by a dead client process. */
+    public fun onClientDied(uid: Int, pid: Int) {
+        shells.remove(Owner(uid, pid))?.terminate()
+    }
+
     private fun forget(owner: Owner, shell: KishHost) {
         shells.remove(owner, shell)
     }
@@ -95,6 +103,19 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
 
         /** Shells running or awaiting their exit code read, across every client. */
         const val MAX_SHELLS = 64
+
+        const val MAX_ARGS = 256
+        const val MAX_ENV = 256
+        const val MAX_DIR_CHARS = 4_096
+        const val MAX_TOTAL_CHARS = 128 * 1024
+
+        fun checkShellArgsBounds(args: List<String>, env: List<String>, dir: String?) {
+            require(args.size <= MAX_ARGS) { "too many args: ${args.size}" }
+            require(env.size <= MAX_ENV) { "too many env entries: ${env.size}" }
+            require((dir?.length ?: 0) <= MAX_DIR_CHARS) { "working directory too long" }
+            val totalChars = args.sumOf { it.length } + env.sumOf { it.length } + (dir?.length ?: 0)
+            require(totalChars <= MAX_TOTAL_CHARS) { "shell arguments exceed limit: $totalChars" }
+        }
     }
 }
 

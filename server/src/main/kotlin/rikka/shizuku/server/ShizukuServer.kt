@@ -36,8 +36,8 @@ public class ShizukuServer(
     private val host: ServerHost,
     public val userServices: UserServiceRegistry,
 ) : IShizukuService.Stub() {
-    public val clients: Clients = Clients()
     private val kish = KishService(::enforceCallingPermission)
+    public val clients: Clients = Clients { id -> kish.onClientDied(id.uid, id.pid) }
 
     private val uid = Os.getuid()
     private val pid = Os.getpid()

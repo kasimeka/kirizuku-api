@@ -12,7 +12,7 @@ public object ShizukuPermission {
     @JvmStatic
     public fun check(): Grant {
         val known = ServerConnection.permission()
-        if (known?.second == Granted) return Allowed
+        if (known != null && known.second == Granted && known.first.binder.pingBinder()) return Allowed
         val granted = Shizuku.call { it.checkSelfPermission() }
         if (granted) known?.let { ServerConnection.learn(it.first, Granted) }
         return if (granted) Allowed else Denied

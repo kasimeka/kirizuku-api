@@ -67,6 +67,11 @@ internal object ServerConnection {
             } catch (e: RemoteException) {
                 Log.w(TAG, "the server died while attaching", e)
                 false
+            } catch (
+                // SecurityException / IllegalStateException from reply.readException() must also disconnect cleanly.
+                @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+                Log.w(TAG, "attachApplication threw", e)
+                false
             }
         if (!attached) {
             Log.e(TAG, "the server refused attachApplication: it is older than API 13")

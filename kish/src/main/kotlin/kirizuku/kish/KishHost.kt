@@ -41,6 +41,17 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
         (state as? Running)?.terminal?.let { HostNative.setWindowSize(it.fd, size) }
     }
 
+    /** Signals the shell process to exit when its owning client dies. */
+    @Synchronized
+    fun terminate() {
+        if (state !is Running) return
+        try {
+            Os.kill(pid, OsConstants.SIGTERM)
+        } catch (_: ErrnoException) {
+            // Already exited.
+        }
+    }
+
     /** The exit code, once the shell exits within [timeoutMillis]. */
     fun awaitExit(timeoutMillis: Long): Int? =
         try {
