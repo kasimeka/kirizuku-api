@@ -3,7 +3,6 @@
   "extends": [
     "config:best-practices",
     ":dependencyDashboard",
-    ":enableVulnerabilityAlertsWithLabel(security)",
     "security:openssf-scorecard",
     "replacements:all",
     "workarounds:all"
@@ -14,7 +13,7 @@
   "prConcurrentLimit": 10,
   "prHourlyLimit": 4,
   "automerge": false,
-  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{changelogs}}}{{{controls}}}{{{footer}}}",
+  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{changelogs}}}{{{footer}}}",
   "prFooter": "Renovate runs daily via GitHub Actions (03:00 UTC) or manually via `workflow_dispatch`.",
   "nix": {
     "enabled": true
@@ -28,6 +27,8 @@
   },
   "vulnerabilityAlerts": {
     "enabled": true,
+    "groupName": "security updates",
+    "groupSlug": "security-updates",
     "labels": [
       "security"
     ],
@@ -50,30 +51,36 @@
     {
       "description": "Do not churn pinned Rust nightly in rust-toolchain.toml (-Z build-std requires nightly)",
       "matchFileNames": [
-        "(^|/)rust-toolchain\\.toml$"
+        "rust-toolchain.toml",
+        "**/rust-toolchain.toml"
       ],
       "enabled": false
     },
     {
-      "description": "Group all non-CVE updates into a single PR",
+      "description": "Group all non-major updates into one PR",
       "matchPackageNames": [
-        "*"
+        "/.*/"
       ],
-      "groupName": "all dependencies",
-      "groupSlug": "all-dependencies"
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "lockFileMaintenance"
+      ],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-non-major"
     },
     {
-      "description": "Security advisories bypass grouping and cooldown immediately",
-      "matchCurrentVersion": "/.*/",
-      "isVulnerabilityAlert": true,
-      "groupName": null,
-      "minimumReleaseAge": "0 days",
-      "schedule": [
-        "at any time"
+      "description": "Group all major updates into one PR",
+      "matchPackageNames": [
+        "/.*/"
       ],
-      "addLabels": [
-        "security"
-      ]
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "all major dependencies",
+      "groupSlug": "all-major"
     }
   ]
 }
