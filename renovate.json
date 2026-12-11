@@ -11,8 +11,6 @@
   "osvVulnerabilityAlerts": true,
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
-  "separateMajorMinor": true,
-  "separateMultipleMajor": true,
   "prConcurrentLimit": 10,
   "prHourlyLimit": 4,
   "automerge": false,
@@ -48,6 +46,21 @@
       "enabled": false
     },
     {
+      "description": "Do not churn pinned Rust nightly in rust-toolchain.toml (-Z build-std requires nightly)",
+      "matchFileNames": [
+        "(^|/)rust-toolchain\\.toml$"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Group all non-CVE updates into a single PR",
+      "matchPackageNames": [
+        "*"
+      ],
+      "groupName": "all dependencies",
+      "groupSlug": "all-dependencies"
+    },
+    {
       "description": "Security advisories bypass grouping and cooldown immediately",
       "matchCurrentVersion": "/.*/",
       "isVulnerabilityAlert": true,
@@ -58,58 +71,6 @@
       ],
       "addLabels": [
         "security"
-      ]
-    },
-    {
-      "description": "Group Android/Kotlin build toolchain non-major updates",
-      "matchManagers": [
-        "gradle"
-      ],
-      "matchPackageNames": [
-        "/^com\\.android\\.tools\\.build:/",
-        "/^com\\.android\\.(application|library)$/",
-        "/^org\\.jetbrains\\.kotlin/"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "android-build-toolchain",
-      "groupSlug": "android-build-toolchain"
-    },
-    {
-      "description": "Group remaining Gradle non-major updates",
-      "matchManagers": [
-        "gradle"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "gradle-minor-patch",
-      "groupSlug": "gradle-minor-patch"
-    },
-    {
-      "description": "Group Rust Cargo crate non-major updates",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "rust-crates",
-      "groupSlug": "rust-crates"
-    },
-    {
-      "description": "Group Nix flake inputs weekly",
-      "matchManagers": [
-        "nix"
-      ],
-      "groupName": "nix-flake-inputs",
-      "groupSlug": "nix-flake-inputs",
-      "schedule": [
-        "before 6am on Monday"
       ]
     }
   ]
