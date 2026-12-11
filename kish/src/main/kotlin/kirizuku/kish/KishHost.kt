@@ -41,12 +41,12 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
         (state as? Running)?.terminal?.let { HostNative.setWindowSize(it.fd, size) }
     }
 
-    /** Signals the shell process to exit when its owning client dies. */
+    /** Kills the shell process when its owning client dies or replaces it; interactive sh ignores SIGTERM. */
     @Synchronized
     fun terminate() {
         if (state !is Running) return
         try {
-            Os.kill(pid, OsConstants.SIGTERM)
+            Os.kill(pid, OsConstants.SIGKILL)
         } catch (_: ErrnoException) {
             // Already exited.
         }

@@ -62,15 +62,24 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
             else ErrorStream.Pipe(requireNotNull(data.readFileDescriptor()) { "no stderr" })
         val streams = Streams(stdin, stdout, stderr)
         try {
-            check(shells.size < MAX_SHELLS) { "$MAX_SHELLS shells are running already" }
-            val args = data.createStringArray().orEmpty().asList()
-            val env = data.createStringArray().orEmpty().asList()
-            val dir = data.readString()
-            checkShellArgsBounds(args, env, dir)
-            val setup = shellSetup(env, dir, server)
+            val bounded =
+                BoundedShellArgs.parse(
+                    args = data.createStringArray().orEmpty().asList(),
+                    env = data.createStringArray().orEmpty().asList(),
+                    dir = data.readString(),
+                )
+            val setup = shellSetup(bounded.env, bounded.dir, server)
             val owner = caller()
-            // A client that creates another shell leaves its first to run out on its own.
-            shells[owner] = KishHost.start(args, setup, ttys, streams) { forget(owner, it) }
+            val prior =
+                synchronized(shells) {
+                    val existing = shells[owner]
+                    if (existing == null) {
+                        check(shells.size < MAX_SHELLS) { "$MAX_SHELLS shells are running already" }
+                    }
+                    val started = KishHost.start(bounded.args, setup, ttys, streams) { forget(owner, it) }
+                    shells.put(owner, started)
+                }
+            prior?.terminate()
         } catch (
             // Whatever failed, the client's ends are not the server's to keep: its stdout closing tells it so.
             @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
@@ -103,19 +112,28 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
 
         /** Shells running or awaiting their exit code read, across every client. */
         const val MAX_SHELLS = 64
+    }
+}
 
-        const val MAX_ARGS = 256
-        const val MAX_ENV = 256
-        const val MAX_DIR_CHARS = 4_096
-        const val MAX_TOTAL_CHARS = 128 * 1024
-
-        fun checkShellArgsBounds(args: List<String>, env: List<String>, dir: String?) {
+private data class BoundedShellArgs(
+    val args: List<String>,
+    val env: List<String>,
+    val dir: String?,
+) {
+    companion object {
+        fun parse(args: List<String>, env: List<String>, dir: String?): BoundedShellArgs {
             require(args.size <= MAX_ARGS) { "too many args: ${args.size}" }
             require(env.size <= MAX_ENV) { "too many env entries: ${env.size}" }
             require((dir?.length ?: 0) <= MAX_DIR_CHARS) { "working directory too long" }
             val totalChars = args.sumOf { it.length } + env.sumOf { it.length } + (dir?.length ?: 0)
             require(totalChars <= MAX_TOTAL_CHARS) { "shell arguments exceed limit: $totalChars" }
+            return BoundedShellArgs(args, env, dir)
         }
+
+        private const val MAX_ARGS = 256
+        private const val MAX_ENV = 256
+        private const val MAX_DIR_CHARS = 4_096
+        private const val MAX_TOTAL_CHARS = 128 * 1024
     }
 }
 

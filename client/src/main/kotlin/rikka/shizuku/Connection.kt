@@ -61,25 +61,39 @@ internal object ServerConnection {
         }
         state.getAndSet(Connection.Attaching(link)).link?.let { it.binder.unlinkToDeath(it, 0) }
 
-        val attached =
+        val attachResult =
             try {
-                attach(link, packageName)
+                if (attach(link, packageName)) AttachOutcome.Sent else AttachOutcome.Unsupported
             } catch (e: RemoteException) {
                 Log.w(TAG, "the server died while attaching", e)
-                false
+                AttachOutcome.Failed
             } catch (
                 // SecurityException / IllegalStateException from reply.readException() must also disconnect cleanly.
                 @Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                 Log.w(TAG, "attachApplication threw", e)
-                false
+                AttachOutcome.Failed
             }
-        if (!attached) {
-            Log.e(TAG, "the server refused attachApplication: it is older than API 13")
-            if (transition({ it.attachingOn(link) }) { Disconnected }) {
-                binder.unlinkToDeath(link, 0)
-                Shizuku.deadListeners.dispatch { it.onBinderDead() }
+        when (attachResult) {
+            AttachOutcome.Sent -> Unit
+            AttachOutcome.Unsupported -> {
+                Log.e(TAG, "the server refused attachApplication: it is older than API 13")
+                disconnectAttaching(link)
             }
+            AttachOutcome.Failed -> disconnectAttaching(link)
         }
+    }
+
+    private fun disconnectAttaching(link: Link) {
+        if (transition({ it.attachingOn(link) }) { Disconnected }) {
+            link.binder.unlinkToDeath(link, 0)
+            Shizuku.deadListeners.dispatch { it.onBinderDead() }
+        }
+    }
+
+    private enum class AttachOutcome {
+        Sent,
+        Unsupported,
+        Failed,
     }
 
     /** Whether [binder] is a live Shizuku server's; anything else is logged and dropped. */
