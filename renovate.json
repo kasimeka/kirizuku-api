@@ -14,6 +14,8 @@
   "prConcurrentLimit": 10,
   "prHourlyLimit": 4,
   "automerge": false,
+  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{changelogs}}}{{{controls}}}{{{footer}}}",
+  "prFooter": "Renovate runs daily via GitHub Actions (03:00 UTC) or manually via `workflow_dispatch`.",
   "nix": {
     "enabled": true
   },
