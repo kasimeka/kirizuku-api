@@ -6,7 +6,7 @@ pluginManagement {
     }
     plugins {
         // AGP must match the phone's dev setup and kirizuku's build, which includes this one; don't bump it on its own.
-        id("com.android.library") version "9.2.1"
+        id("com.android.library") version "9.5.3"
         id("dev.rikka.tools.refine") version "4.4.0"
     }
 }
