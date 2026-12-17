@@ -133,6 +133,8 @@ public enum class BinderTrigger {
     START,
     APP_STARTED,
     UNLOCKED,
+    /** The user's kind became served while the server ran: its running apps never had the binder. */
+    SERVED,
 }
 
 public enum class Handover(public val text: String, public val failed: Boolean) {
