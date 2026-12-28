@@ -28,10 +28,10 @@ class BundleParcelTest {
         assertSame(binder, received(deliveryBundle(binder)).deliveredBinder())
     }
 
-    /** Why the binder is read first: from Android 13 the first read fixes every entry's class loader. */
+    /** Why the binder is read first: Android 13 to 16 fix every entry's class loader at the first read. */
     @Test
     fun readingAnythingFirstLosesTheBinder() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        assumeTrue(Build.VERSION.SDK_INT in Build.VERSION_CODES.TIRAMISU..Build.VERSION_CODES.BAKLAVA)
         val bundle = received(UserServiceHandover(binder, UserServiceAttach(TOKEN)).toBundle())
         UserServiceAttach.parse(bundle)
         assertThrows(BadParcelableException::class.java) { bundle.deliveredBinder() }
