@@ -1,0 +1,147 @@
+package rikka.shizuku.server
+
+import android.content.pm.PackageInfo
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Parcel
+import android.os.Process
+import moe.shizuku.server.IRemoteProcess
+import moe.shizuku.server.IShizukuApplication
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import rikka.shizuku.protocol.ClientApi
+import rikka.shizuku.protocol.Grant
+
+/** What another app, whose identity the calls below are made under, can still do as its access is taken back. */
+class RevokedAccessTest {
+    /** Stands in for the user, who may take the access back at any look at it. */
+    private class Host : ServerHost {
+        var onAccessRead: () -> Unit = {}
+        var stored: Grant? = null
+        var hasPlatformGrant = false
+
+        override val managerPackageName = "manager"
+
+        override fun isManager(uid: Int) = false
+
+        override fun hasRuntimePermission(uid: Int, pid: Int) = hasPlatformGrant
+
+        override fun storedGrant(uid: Int) = stored
+
+        override fun accessFor(uid: Int): Access {
+            onAccessRead()
+            return Access.Open
+        }
+
+        override fun onAttached(client: Client) = Unit
+
+        override fun showPermissionConfirmation(client: Client, requestCode: Int) = Unit
+
+        override fun onPermanentDecision(uid: Int, packages: List<String>, grant: Grant) = Unit
+
+        override fun getFlagsForUid(uid: Int, mask: Int) = 0
+
+        override fun updateFlagsForUid(uid: Int, mask: Int, value: Int) = Unit
+
+        override fun exit() = Unit
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int) = false
+    }
+
+    private class App : IShizukuApplication.Stub() {
+        override fun bindApplication(data: Bundle?) = Unit
+
+        override fun dispatchRequestPermissionResult(requestCode: Int, data: Bundle?) = Unit
+
+        override fun showPermissionConfirmation(
+            requestUid: Int,
+            requestPid: Int,
+            requestPackageName: String?,
+            requestCode: Int,
+        ) = Unit
+    }
+
+    private val host = Host()
+    private val server =
+        ShizukuServer(
+            host,
+            UserServiceRegistry(
+                object : UserServiceHost {
+                    override fun startCommand(launch: UserServiceLaunch, appProcess: AppProcess) = "true"
+
+                    override fun onRecordCreated(record: UserServiceRecord, packageInfo: PackageInfo) = Unit
+
+                    override fun onRecordRemoved(record: UserServiceRecord) = Unit
+                },
+                Handler(Looper.getMainLooper()),
+            ),
+        )
+
+    private val app = ClientId(Process.myUid() + 1, PID)
+
+    private fun attach() =
+        checkNotNull(server.clients.attach(app, "app", ClientApi.Versioned(API_VERSION), App(), allowed = true))
+
+    private fun revoke() {
+        server.clients.setAllowed(app, false)
+        host.stored = Denied
+        host.hasPlatformGrant = false
+    }
+
+    /** The calls are made in this process, where a caller is whoever the thread's identity says. */
+    private fun <T> asTheApp(call: () -> T): T {
+        val own = Binder.clearCallingIdentity()
+        return try {
+            Binder.restoreCallingIdentity((app.uid.toLong() shl Int.SIZE_BITS) or app.pid.toLong())
+            assertEquals(app, ClientId(Binder.getCallingUid(), Binder.getCallingPid()))
+            call()
+        } finally {
+            Binder.restoreCallingIdentity(own)
+        }
+    }
+
+    private fun startsAndEnds(process: IRemoteProcess) = process.waitForTimeout(WAIT_SECONDS, "SECONDS")
+
+    private fun startSleep() = server.newProcess(arrayOf("sleep", "60"), null, null)
+
+    @Test
+    fun theCallThatFindsAGrantOverIsRefused() {
+        attach()
+        assertEquals(Process.myUid(), asTheApp { server.uid })
+
+        host.onAccessRead = ::revoke
+        assertThrows(SecurityException::class.java) { asTheApp { server.uid } }
+    }
+
+    @Test
+    fun whatStartsWhileAccessIsTakenBackIsEnded() {
+        attach()
+        val kept = asTheApp { startSleep() }
+        assertTrue(kept.alive())
+
+        var looks = 0
+        host.onAccessRead = { if (++looks == 2) revoke() }
+        val late = asTheApp { startSleep() }
+        assertTrue(startsAndEnds(late))
+        assertTrue(startsAndEnds(kept))
+    }
+
+    @Test
+    fun aDenialCountsMoreThanAPermissionThePlatformStillHolds() {
+        host.hasPlatformGrant = true
+        assertEquals(Process.myUid(), asTheApp { server.uid })
+
+        host.stored = Denied
+        assertThrows(SecurityException::class.java) { asTheApp { server.uid } }
+    }
+
+    private companion object {
+        const val PID = 4242
+        const val API_VERSION = 13
+        const val WAIT_SECONDS = 5L
+    }
+}

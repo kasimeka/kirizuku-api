@@ -99,6 +99,16 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
         shells.remove(Owner(uid, pid))?.terminate()
     }
 
+    /** Terminates the shells of every app [mustGo] says may no longer have one. */
+    public fun terminateOwnedBy(mustGo: (uid: Int) -> Boolean) {
+        shells
+            .filterKeys { mustGo(it.uid) }
+            .forEach { (owner, shell) ->
+                shells.remove(owner, shell)
+                shell.terminate()
+            }
+    }
+
     private fun forget(owner: Owner, shell: KishHost) {
         shells.remove(owner, shell)
     }

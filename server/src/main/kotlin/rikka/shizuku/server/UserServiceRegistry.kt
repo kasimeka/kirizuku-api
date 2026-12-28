@@ -73,7 +73,8 @@ internal constructor(
         /** Its process is starting; [startTimeout] removes the record if the process never attaches. */
         data object Starting : State
 
-        class Running(val service: IBinder, val death: IBinder.DeathRecipient) : State
+        /** [descriptor] is asked for once, before the registry's lock: the app answers it, whenever it likes. */
+        class Running(val service: IBinder, val descriptor: String, val death: IBinder.DeathRecipient) : State
 
         data object Removed : State
     }
@@ -101,8 +102,8 @@ internal constructor(
             override fun onCallbackDied(callback: IShizukuServiceConnection) = onConnectionsGone(this@UserServiceRecord)
         }
 
-    /** The service, if it runs and answers a ping (a binder call). */
-    internal fun pingService(): IBinder? = (state as? Running)?.service?.takeIf { it.pingBinder() }
+    /** The service, if its process lives. Not a ping: a busy app would hold the lock, and every other app, up. */
+    internal fun liveService(): IBinder? = (state as? Running)?.service?.takeIf { it.isBinderAlive }
 }
 
 /**
@@ -110,7 +111,10 @@ internal constructor(
  * server, and kept until removed, replaced by a new version, or (when not daemons) left by every client.
  */
 public class UserServiceRegistry(private val host: UserServiceHost, private val mainHandler: Handler) {
-    private val records = HashMap<UserServiceKey, UserServiceRecord>() // guarded by this
+    /** The same app in two Android users has two services. */
+    private data class RecordId(val userId: Int, val key: UserServiceKey)
+
+    private val records = HashMap<RecordId, UserServiceRecord>() // guarded by this
     private val launcher =
         ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(MAX_PENDING_STARTS)) {
             Thread(it, "UserServiceLauncher")
@@ -122,11 +126,11 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val requested = request.options
         val packageInfo = requireOwnPackage(requested.id.component.packageName, callingUid)
         synchronized(this) {
-            val existing = records[requested.id.key]
+            val existing = records[RecordId(Uids.userId(callingUid), requested.id.key)]
             return when (request.start) {
                 PeekOnly -> {
                     existing?.connections?.register(connection)
-                    val running = existing?.pingService()
+                    val running = existing?.liveService()
                     if (running != null) connectTo(connection, running)
                     when {
                         running == null -> if (api.isV13) NOT_RUNNING_V13 else NOT_RUNNING_LEGACY
@@ -135,9 +139,13 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                     }
                 }
                 Start -> {
-                    val record = reusable(existing, requested) ?: create(requested, packageInfo, callingUid)
-                    record.connections.register(connection)
-                    record.pingService()?.let { connectTo(connection, it) }
+                    val record = reusable(existing, requested)
+                    if (record == null) {
+                        create(requested, packageInfo, callingUid, connection)
+                    } else {
+                        record.connections.register(connection)
+                        record.liveService()?.let { connectTo(connection, it) }
+                    }
                     STARTED
                 }
             }
@@ -149,9 +157,9 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val request = requireNotNull(UserServiceRemoveRequest.parse(options)) { "no component" }
         requireOwnPackage(request.id.component.packageName, callingUid)
         synchronized(this) {
-            val record = records[request.id.key] ?: return NO_SUCH_SERVICE
+            val record = records[RecordId(Uids.userId(callingUid), request.id.key)] ?: return NO_SUCH_SERVICE
             when (request.removal) {
-                Stop -> removeLocked(record)
+                Stop -> removeLocked(record, TellDied)
                 Disconnect -> connection?.let { record.connections.unregister(it) }
             }
         }
@@ -161,13 +169,21 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
     /** attachUserService: a started process hands over its service. */
     public fun attach(service: IBinder, options: Bundle) {
         val token = requireNotNull(UserServiceAttach.parse(options)) { "no token" }.token
+        val descriptor =
+            try {
+                service.interfaceDescriptor.orEmpty()
+            } catch (_: RemoteException) {
+                // Its process died, which linkToDeath finds out below.
+                ""
+            }
         synchronized(this) {
             val record = records.values.find { it.token == token }
             if (record == null || record.state != Starting) {
-                // A process for a record that timed out, was replaced or removed: it is told what it would have been.
+                // A process for a record that timed out, was replaced or removed. A service without a destroy method
+                // ignores the first; the exception ends its process, which waits for this answer.
                 Log.event(ServerEvent.UserServiceUnexpected)
-                destroy(service)
-                return
+                destroy(service, descriptor)
+                throw IllegalArgumentException("unable to find token $token")
             }
             mainHandler.removeCallbacks(record.startTimeout)
             val death = IBinder.DeathRecipient { remove(record) }
@@ -175,29 +191,33 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 service.linkToDeath(death, 0)
             } catch (_: RemoteException) {
                 Log.event(ServerEvent.UserServiceDiedAttaching(record.key.packageName))
-                removeLocked(record)
+                removeLocked(record, TellDied)
                 return
             }
-            record.moveTo(UserServiceRecord.State.Running(service, death))
+            record.moveTo(UserServiceRecord.State.Running(service, descriptor, death))
             record.broadcast { it.connected(service) }
         }
     }
 
     @Synchronized
     private fun remove(record: UserServiceRecord) {
-        removeLocked(record)
+        removeLocked(record, TellDied)
     }
 
+    /**
+     * The last process of [uid]'s app is gone: a service that runs only while it is bound goes with it when no
+     * connection of its own is left to tell of that, as after an unbind.
+     */
     @Synchronized
-    public fun removeForPackage(packageName: String) {
-        records.values.filter { it.key.packageName == packageName }.forEach(::removeLocked)
+    internal fun onLastClientDied(uid: Int) {
+        records.values.filter { it.uid == uid }.forEach(::removeIfUnbound)
     }
 
     /** Removes the services of every app [mustGo] says may no longer have one; how many went. */
     @Synchronized
     public fun removeOwnedBy(mustGo: (uid: Int) -> Boolean): Int {
         val gone = records.values.filter { mustGo(it.uid) }
-        gone.forEach(::removeLocked)
+        gone.forEach { removeLocked(it, TellDied) }
         return gone.size
     }
 
@@ -207,19 +227,26 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val alive =
             when (existing.state) {
                 Starting -> true
-                is Running -> existing.pingService() != null
+                is Running -> existing.liveService() != null
                 Removed -> false
             }
         if (existing.versionCode != options.versionCode || !alive) {
             Log.event(ServerEvent.UserServiceReplaced(existing.key.packageName))
-            removeLocked(existing)
+            // Clients bind with the same connection again, and let go of one that is told its service died.
+            removeLocked(existing, KeepQuiet)
             return null
         }
         existing.lifetime = options.lifetime
         return existing
     }
 
-    private fun create(options: UserServiceOptions, packageInfo: PackageInfo, callingUid: Int): UserServiceRecord {
+    /** [connection] is there before anything can fail, to be told of it. */
+    private fun create(
+        options: UserServiceOptions,
+        packageInfo: PackageInfo,
+        callingUid: Int,
+        connection: IShizukuServiceConnection,
+    ) {
         val record =
             UserServiceRecord(
                 options,
@@ -231,7 +258,8 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
                 },
                 removeFromRegistry = ::remove,
             )
-        records[record.key] = record
+        record.connections.register(connection)
+        records[RecordId(Uids.userId(callingUid), record.key)] = record
         host.onRecordCreated(record, packageInfo)
         mainHandler.postDelayed(record.startTimeout, START_TIMEOUT_MILLIS)
 
@@ -253,13 +281,14 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
             launcher.execute { start(record, command) }
         } catch (_: RejectedExecutionException) {
             Log.event(ServerEvent.UserServiceQueueFull(record.key.packageName, MAX_PENDING_STARTS))
-            removeLocked(record)
+            removeLocked(record, TellDied)
         }
-        return record
     }
 
     /** Runs [command], which starts the process in the background and returns at once. */
     private fun start(record: UserServiceRecord, command: String) {
+        // Removed while it waited for its turn: a process for it would have nobody to attach to.
+        if (synchronized(this) { record.state != Starting }) return
         val exitCode = runShell(command)
         if (exitCode != 0) {
             // Null was recorded where it was decided: the shell could not run, or did not finish.
@@ -296,28 +325,38 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
     }
 
     private fun onConnectionsGone(record: UserServiceRecord) {
-        synchronized(this) {
-            if (record.lifetime == WhileBound && record.connections.registeredCallbackCount == 0) {
-                Log.event(ServerEvent.UserServiceUnbound(record.key.packageName))
-                removeLocked(record)
-            }
+        synchronized(this) { removeIfUnbound(record) }
+    }
+
+    private fun removeIfUnbound(record: UserServiceRecord) {
+        if (record.lifetime == WhileBound && record.connections.registeredCallbackCount == 0) {
+            Log.event(ServerEvent.UserServiceUnbound(record.key.packageName))
+            removeLocked(record, TellDied)
         }
     }
 
-    private fun removeLocked(record: UserServiceRecord) {
+    /** What the clients of a removed service hear from the server. */
+    private enum class Farewell {
+        TellDied,
+
+        /** Nothing: its death, if they watch it, is all that upstream's server lets them know. */
+        KeepQuiet,
+    }
+
+    private fun removeLocked(record: UserServiceRecord, farewell: Farewell) {
         val state = record.state
         if (state == Removed) return
-        records.remove(record.key, record)
+        records.remove(RecordId(Uids.userId(record.uid), record.key), record)
         record.moveTo(Removed)
         when (state) {
             Starting -> mainHandler.removeCallbacks(record.startTimeout)
             is Running -> {
                 state.service.unlinkToDeath(state.death, 0)
-                destroy(state.service)
+                destroy(state.service, state.descriptor)
             }
             Removed -> Unit
         }
-        record.broadcast { it.died() }
+        if (farewell == TellDied) record.broadcast { it.died() }
         record.connections.kill()
         host.onRecordRemoved(record)
         Log.event(ServerEvent.UserServiceRemoved(record.key.packageName))
@@ -376,13 +415,12 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
     }
 }
 
-/** Tells a user service to clean up and exit, as removing it does. */
-internal fun destroy(service: IBinder) {
-    if (!service.pingBinder()) return
+/** Tells a user service to clean up and exit, as removing it does. One way, so that it waits for no app. */
+internal fun destroy(service: IBinder, descriptor: String) {
     val data = Parcel.obtain()
     try {
         // A user service's binder carries its AIDL descriptor; the app's stub checks it before destroy.
-        data.writeInterfaceToken(service.interfaceDescriptor.orEmpty())
+        data.writeInterfaceToken(descriptor)
         service.transact(Transactions.USER_SERVICE_DESTROY, data, null, Binder.FLAG_ONEWAY)
     } catch (_: RemoteException) {
         // It died already, which is what destroy asks of it.

@@ -59,7 +59,10 @@ internal object ServerConnection {
             Log.w(TAG, "the server died before it could be attached", e)
             return
         }
-        state.getAndSet(Connection.Attaching(link)).link?.let { it.binder.unlinkToDeath(it, 0) }
+        if (!claim(link)) {
+            binder.unlinkToDeath(link, 0)
+            return
+        }
 
         val attachResult =
             try {
@@ -80,6 +83,22 @@ internal object ServerConnection {
                 disconnectAttaching(link)
             }
             AttachOutcome.Failed -> disconnectAttaching(link)
+        }
+    }
+
+    /**
+     * Makes [link] the one to attach on; false when its binder is being attached already. A server may deliver its
+     * binder twice at once, and upstream's fails the second attach of a process.
+     */
+    private fun claim(link: Link): Boolean {
+        while (true) {
+            val current = state.get()
+            val replaced = current.link
+            if (replaced?.binder === link.binder) return false
+            if (state.compareAndSet(current, Connection.Attaching(link))) {
+                replaced?.let { it.binder.unlinkToDeath(it, 0) }
+                return true
+            }
         }
     }
 

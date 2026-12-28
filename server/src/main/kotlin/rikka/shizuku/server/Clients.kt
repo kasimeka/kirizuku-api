@@ -73,26 +73,32 @@ public class Clients(private val onClientDied: (ClientId) -> Unit = {}) {
                     if (removed) onClientDied(id)
                 }
             }
+        // Linked before it is published, so that every entry found here has a link to take away.
+        val client =
+            try {
+                binder.linkToDeath(death, 0)
+                publish(Client(id, packageName, api, application, allowed), death)
+            } catch (_: RemoteException) {
+                null
+            }
+        if (client == null) Log.event(ServerEvent.ClientDiedAttaching(packageName, id.uid))
+        return client
+    }
+
+    /** Null when it died before there was an entry for its death to remove. */
+    private fun publish(new: Client, death: IBinder.DeathRecipient): Client? {
         var replaced: Entry? = null
         val entry =
             checkNotNull(
-                byId.compute(id) { _, existing ->
+                byId.compute(new.id) { _, existing ->
                     replaced = existing
-                    val client =
-                        existing?.client?.copy(packageName = packageName, api = api, application = application)
-                            ?: Client(id, packageName, api, application, allowed)
-                    Entry(client, death)
+                    Entry(if (existing == null) new else new.copy(allowed = existing.client.allowed), death)
                 }
             )
         replaced?.let { it.client.application.asBinder().unlinkToDeath(it.death, 0) }
-        try {
-            binder.linkToDeath(death, 0)
-        } catch (_: RemoteException) {
-            Log.event(ServerEvent.ClientDiedAttaching(packageName, id.uid))
-            death.binderDied()
-            return null
-        }
-        return entry.client
+        if (new.application.asBinder().isBinderAlive) return entry.client
+        death.binderDied()
+        return null
     }
 
     /** Sets whether [id] is allowed; false when it is not attached. */

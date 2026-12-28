@@ -85,6 +85,7 @@ nix develop
 gradle assembleRelease
 scripts/check.sh    # every check, in the dev shell; run it before pushing
 cargo host-test    # the Rust host tests alone
+adb shell settings put global hidden_api_policy 1    # once per device: the server's tests call hidden APIs, as it does
 gradle connectedAndroidTest    # the tests that need a device (Parcel, class loading); set ANDROID_SERIAL
 ```
 

@@ -10,6 +10,7 @@ import android.os.SystemProperties
 import android.system.Os
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kirizuku.kish.KishService
 import kirizuku.log.Log
 import kirizuku.log.ServerEvent
@@ -37,7 +38,10 @@ public class ShizukuServer(
     public val userServices: UserServiceRegistry,
 ) : IShizukuService.Stub() {
     private val kish = KishService(::enforceCallingPermission)
-    public val clients: Clients = Clients { id -> kish.onClientDied(id.uid, id.pid) }
+    public val clients: Clients = Clients(::onClientDied)
+
+    /** Those that newProcess started and that still run. */
+    private val processes = ConcurrentHashMap.newKeySet<RemoteProcess>()
 
     private val uid = Os.getuid()
     private val pid = Os.getpid()
@@ -55,20 +59,21 @@ public class ShizukuServer(
     public fun enforceCallingPermission(func: String) {
         val callingUid = Binder.getCallingUid()
         val callingPid = Binder.getCallingPid()
-        val client = clients.find(callingUid, callingPid)
+        if (callingUid == uid || host.isManager(callingUid)) return
         val denial =
-            when {
-                callingUid == uid || host.isManager(callingUid) -> null
-                else ->
-                    refusal(host.accessFor(callingUid))
-                        ?: when {
-                            client != null -> if (client.allowed) null else Denial.NoPermission
-                            host.hasRuntimePermission(callingUid, callingPid) -> null
-                            else -> Denial.NotClient
-                        }
-            }
+            refusal(host.accessFor(callingUid))
+                ?: refusalOf(clients.find(callingUid, callingPid), callingUid, callingPid)
         denial?.let { throw denied(func, callingUid, callingPid, it) }
     }
+
+    /** [client] is found after the host was asked for access, which is what ends a grant whose time is over. */
+    private fun refusalOf(client: Client?, callingUid: Int, callingPid: Int): Denial? =
+        when {
+            client != null -> if (client.allowed) null else Denial.NoPermission
+            // The user's answer counts more than the platform's, which a failed revoke leaves behind.
+            host.storedGrant(callingUid) != Denied && host.hasRuntimePermission(callingUid, callingPid) -> null
+            else -> Denial.NotClient
+        }
 
     private fun refusal(access: Access): Denial? =
         when (access) {
@@ -78,17 +83,43 @@ public class ShizukuServer(
         }
 
     /** Allowed and not held back: what an app is told about its own permission. */
-    private fun mayUse(client: Client): Boolean = client.allowed && host.accessFor(client.id.uid) == Access.Open
+    private fun mayUse(client: ClientId): Boolean =
+        host.accessFor(client.uid) == Access.Open && clients.find(client.uid, client.pid)?.allowed == true
 
     /**
-     * The host changed who may use the server: the services of apps that may no longer are stopped. The manager's are
-     * kept, as kirizuku's own features run in them.
+     * The host changed who may use the server: what apps that may no longer have running here is stopped. The manager's
+     * is kept, as kirizuku's own features run in it.
      */
     public fun onAccessChanged() {
-        val stopped = userServices.removeOwnedBy { owner ->
-            owner != uid && !host.isManager(owner) && host.accessFor(owner) != Access.Open
-        }
+        stopWorkOf(::isHeldBack)
+    }
+
+    private fun isHeldBack(owner: Int): Boolean =
+        owner != uid && !host.isManager(owner) && host.accessFor(owner) != Access.Open
+
+    /** Ends the user services, processes and shells of every app that [mustGo] names. */
+    public fun stopWorkOf(mustGo: (uid: Int) -> Boolean) {
+        val stopped = userServices.removeOwnedBy(mustGo)
+        processes.filter { mustGo(it.uid) }.forEach { it.kill() }
+        kish.terminateOwnedBy(mustGo)
         if (stopped > 0) Log.event(ServerEvent.UserServicesStopped(stopped))
+    }
+
+    /** For work that a call just started: access may have been taken back before it was there to be stopped. */
+    private fun stopIfRefusedSince(callingUid: Int, callingPid: Int) {
+        if (callingUid == uid || host.isManager(callingUid)) return
+        val isAllowed =
+            host.accessFor(callingUid) == Access.Open &&
+                // The app's own process may be gone by now, and a grant for a time never has the platform's permission.
+                (host.storedGrant(callingUid) == Allowed ||
+                    clients.ofUid(callingUid).any { it.allowed } ||
+                    refusalOf(null, callingUid, callingPid) == null)
+        if (!isAllowed) stopWorkOf { it == callingUid }
+    }
+
+    private fun onClientDied(id: ClientId) {
+        kish.onClientDied(id.uid, id.pid)
+        if (clients.ofUid(id.uid).isEmpty()) userServices.onLastClientDied(id.uid)
     }
 
     /** Lets the call through when it comes from the server or the manager. */
@@ -144,17 +175,29 @@ public class ShizukuServer(
 
     override fun getSystemProperty(name: String?, defaultValue: String?): String? {
         enforceCallingPermission("getSystemProperty")
-        return SystemProperties.get(name, defaultValue)
+        return carried { SystemProperties.get(name, defaultValue) }
     }
 
     override fun setSystemProperty(name: String?, value: String?) {
         enforceCallingPermission("setSystemProperty")
-        SystemProperties.set(name, value)
+        carried { SystemProperties.set(name, value) }
     }
+
+    /**
+     * A refused property is a bare RuntimeException, which binder drops: the caller would read it as done. Upstream's
+     * server answers with this one.
+     */
+    private inline fun <T> carried(call: () -> T): T =
+        try {
+            call()
+        } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+            throw IllegalStateException(e.message, e)
+        }
 
     override fun newProcess(cmd: Array<String>?, env: Array<String>?, dir: String?): IRemoteProcess {
         enforceCallingPermission("newProcess")
         val callingUid = Binder.getCallingUid()
+        val callingPid = Binder.getCallingPid()
         val process =
             try {
                 Runtime.getRuntime().exec(requireNotNull(cmd) { "no command" }, env, dir?.let(::File))
@@ -162,8 +205,20 @@ public class ShizukuServer(
                 // Binder carries only runtime exceptions back to the caller.
                 throw IllegalStateException(e.message, e)
             }
-        val owner = clients.find(callingUid, Binder.getCallingPid())?.application?.asBinder()
-        return RemoteProcess(process, owner)
+        val owner = clients.find(callingUid, callingPid)?.application?.asBinder()
+        return RemoteProcess(
+                process,
+                callingUid,
+                owner,
+                onExit = {
+                    val _ = processes.remove(it)
+                },
+            )
+            .also {
+                val _ = processes.add(it)
+                it.watch()
+                stopIfRefusedSince(callingUid, callingPid)
+            }
     }
 
     override fun addUserService(conn: IShizukuServiceConnection?, args: Bundle?): Int {
@@ -171,12 +226,14 @@ public class ShizukuServer(
         val api =
             clients.find(Binder.getCallingUid(), Binder.getCallingPid())?.api
                 ?: ClientApi.Versioned(Protocol.SERVER_VERSION)
-        return userServices.add(
-            requireNotNull(conn) { "no connection" },
-            requireNotNull(args) { "no options" },
-            Binder.getCallingUid(),
-            api,
-        )
+        return userServices
+            .add(
+                requireNotNull(conn) { "no connection" },
+                requireNotNull(args) { "no options" },
+                Binder.getCallingUid(),
+                api,
+            )
+            .also { stopIfRefusedSince(Binder.getCallingUid(), Binder.getCallingPid()) }
     }
 
     override fun removeUserService(conn: IShizukuServiceConnection?, args: Bundle?): Int {
@@ -195,13 +252,13 @@ public class ShizukuServer(
         when {
             // Held back, it is not asked: the answer would be one it cannot act on.
             host.accessFor(client.id.uid) != Access.Open -> client.dispatchPermissionResult(requestCode, Denied)
-            client.allowed -> client.dispatchPermissionResult(requestCode, Allowed)
+            mayUse(client.id) -> client.dispatchPermissionResult(requestCode, Allowed)
             host.storedGrant(client.id.uid) == Denied -> client.dispatchPermissionResult(requestCode, Denied)
             else -> host.showPermissionConfirmation(client, requestCode)
         }
     }
 
-    override fun checkSelfPermission(): Boolean = callerIsServer() || mayUse(requireClient())
+    override fun checkSelfPermission(): Boolean = callerIsServer() || mayUse(requireClient().id)
 
     override fun shouldShowRequestPermissionRationale(): Boolean {
         if (callerIsServer()) return true
@@ -222,7 +279,13 @@ public class ShizukuServer(
             throw denied("attachApplication", id.uid, id.pid, Denial.UserBlocked)
         }
         val allowed = host.storedGrant(id.uid) == Allowed
-        val client = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
+        val attached = clients.attach(id, request.packageName, request.api, application, allowed) ?: return
+        // Decided since it was read, while this client was not listed yet to be told.
+        val isAllowedNow = host.storedGrant(id.uid) == Allowed
+        if (isAllowedNow != allowed) {
+            val _ = clients.setAllowed(id, isAllowedNow)
+        }
+        val client = if (isAllowedNow == allowed) attached else attached.copy(allowed = isAllowedNow)
         Log.event(ServerEvent.ClientAttached(request.packageName, id.uid))
 
         val isManager = request.packageName == host.managerPackageName
@@ -230,7 +293,7 @@ public class ShizukuServer(
         // Libraries from 12.2.0 wrap binders the API 13 way but attach the old way; a server that answers them as API
         // 13 then misreads their transactRemote, so they are told this is API 12.
         val version = if (request.api == Legacy) LEGACY_REPLY_VERSION else Protocol.SERVER_VERSION
-        val permission = if (mayUse(client)) ClientPermission.Granted else ClientPermission.Undecided
+        val permission = if (mayUse(client.id)) ClientPermission.Granted else ClientPermission.Undecided
         val reply =
             BindReply(
                 ServerInfo(uid, version, Protocol.SERVER_PATCH_VERSION, seLinuxContext),
@@ -259,18 +322,15 @@ public class ShizukuServer(
         val allowed = decision.grant == Allowed
         Log.event(decided(decision, requestUid))
 
-        // A one-time decision is the asking process's alone; a permanent one is every process of the app.
-        val attached = clients.ofUid(requestUid)
-        attached.forEach { client ->
-            if (client.id.pid == requestPid) {
-                clients.setAllowed(client.id, allowed)
-                client.dispatchPermissionResult(requestCode, decision.grant)
-            } else if (decision.duration == Permanent) {
-                clients.setAllowed(client.id, allowed)
-            }
-        }
+        // For every process of the app that runs: one may ask on screen for another that works in the background.
         if (decision.duration == Permanent) {
-            host.onPermanentDecision(requestUid, attached.map { it.packageName }, decision.grant)
+            // First, so that a process that attaches meanwhile reads it.
+            val packages = clients.ofUid(requestUid).map { it.packageName }
+            host.onPermanentDecision(requestUid, packages, decision.grant)
+        }
+        clients.ofUid(requestUid).forEach { client ->
+            clients.setAllowed(client.id, allowed)
+            if (client.id.pid == requestPid) client.dispatchPermissionResult(requestCode, decision.grant)
         }
     }
 
@@ -319,9 +379,9 @@ public class ShizukuServer(
                 true
             }
             else ->
-                kish.onTransact(code, data, reply, flags) ||
-                    host.onTransact(code, data, reply, flags) ||
-                    super.onTransact(code, data, reply, flags)
+                kish.onTransact(code, data, reply, flags).also {
+                    if (it) stopIfRefusedSince(Binder.getCallingUid(), Binder.getCallingPid())
+                } || host.onTransact(code, data, reply, flags) || super.onTransact(code, data, reply, flags)
         }
 
     /** Forwards a client's transaction to another binder, as the server. */

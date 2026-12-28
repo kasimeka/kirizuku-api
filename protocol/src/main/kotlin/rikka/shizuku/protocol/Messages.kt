@@ -114,7 +114,7 @@ public enum class Grant {
 }
 
 public enum class GrantDuration {
-    /** For the requesting process only. */
+    /** For the processes of the app that run now. */
     OneTime,
 
     /** For every process of the app, remembered by the server. */
