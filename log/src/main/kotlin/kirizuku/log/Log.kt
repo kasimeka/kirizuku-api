@@ -23,7 +23,13 @@ public object Log {
 
     /** Once, first thing in the server's main: opens the server's lifetime with a `begun` record. */
     public fun init(environment: Environment, unlocked: UserUnlocked, spool: File) {
-        val opened = Writer(environment, unlocked, AndroidLogcat, SpoolFile(spool) { Os.chmod(it.path, OWNER_ONLY) })
+        val opened =
+            Writer(
+                environment,
+                unlocked,
+                AndroidLogcat,
+                SpoolFile(spool, secure = { Os.chmod(it.path, OWNER_ONLY) }, asOwner = ShellUser::act),
+            )
         sink = Sink(opened, opened.open())
     }
 

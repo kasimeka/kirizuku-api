@@ -38,7 +38,7 @@ class WriterTest {
     private val clock = FakeClock()
     private var unlocked: Boolean? = true
 
-    private val writer = Writer(environment, { unlocked }, logcat, SpoolFile(file) {}, clock)
+    private val writer = Writer(environment, { unlocked }, logcat, SpoolFile(file, secure = {}), clock)
 
     private fun field(line: String, name: String): String? =
         Regex(""""$name":("([^"\\]|\\.)*"|[^,}\]]+)""").find(line)?.groupValues?.get(1)?.removeSurrounding("\"")

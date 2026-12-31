@@ -1,6 +1,7 @@
 package kirizuku.log
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +15,7 @@ class SpoolTest {
     private val secured = mutableListOf<String>()
 
     private fun spool(maxBytes: Int = Spool.MAX_BYTES, maxAgeMs: Long = Spool.MAX_AGE_MS) =
-        SpoolFile(file, maxBytes, maxAgeMs) { secured += it.name }
+        SpoolFile(file, maxBytes, maxAgeMs, secure = { secured += it.name })
 
     private fun line(n: Int, timeMs: Long = 1_000L) = """{"event":"server_event","time_ms":$timeMs,"n":$n}"""
 
@@ -34,6 +35,30 @@ class SpoolTest {
     }
 
     @Test
+    fun theFileIsTouchedAsItsOwnerOnly() {
+        val sizes = mutableListOf<Long>()
+        val spool =
+            SpoolFile(
+                file,
+                secure = {},
+                asOwner = { work ->
+                    sizes += file.length()
+                    work()
+                    sizes += file.length()
+                },
+            )
+        spool.append(line(1), 1_000, 1_000)
+        assertEquals(listOf(0L, line(1).length + 1L), sizes)
+    }
+
+    @Test
+    fun aFileThatItsOwnerCannotTouchIsLeft() {
+        val spool = SpoolFile(file, secure = {}, asOwner = { throw IOException("root cannot act as the shell user") })
+        spool.append(line(1), 1_000, 1_000)
+        assertFalse(file.exists())
+    }
+
+    @Test
     fun linesAreAppendedAndTheNewFileIsMadeTheShellUsersAlone() {
         val spool = spool()
         spool.append(line(1), 1_000, 1_000)
@@ -50,6 +75,13 @@ class SpoolTest {
         assertEquals(listOf(line(3), line(4), line(5)), file.readLines())
         assertFalse(File(dir, "${file.name}.next").exists())
         assertTrue("${file.name}.next" in secured)
+    }
+
+    @Test
+    fun aFileThatCannotBeWrittenAsItsOwnerLosesTheLineOnly() {
+        val refused = SpoolFile(file, secure = {}, asOwner = { throw IOException("not the owner") })
+        refused.append(line(1), timeMs = 1_000, nowMs = 1_000)
+        assertFalse(file.exists())
     }
 
     @Test

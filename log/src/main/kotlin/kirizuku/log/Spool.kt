@@ -56,21 +56,26 @@ internal class SpoolFile(
     private val maxAgeMs: Long = Spool.MAX_AGE_MS,
     /** Makes a new file the shell user's alone. */
     private val secure: (File) -> Unit,
+    /** Runs what touches the file as its owner. */
+    private val asOwner: (() -> Unit) -> Unit = { it() },
 ) {
     private var entries: MutableList<SpoolEntry>? = null
 
     /** Fails quietly: logcat already has the record, and telling would be another write here. */
     fun append(line: String, timeMs: Long, nowMs: Long) {
         try {
-            val known = entries ?: load().also { entries = it }
-            val all = known + SpoolEntry(timeMs, bytesOf(line))
-            val keep = kept(all, nowMs, maxBytes, maxAgeMs)
-            if (keep.size == all.size) appendLine(line)
-            else rewrite(keep.toSet(), line, keepsNew = all.lastIndex in keep)
-            entries = keep.mapTo(ArrayList(keep.size)) { all[it] }
+            asOwner { appendAsOwner(line, timeMs, nowMs) }
         } catch (_: IOException) {
             entries = null
         }
+    }
+
+    private fun appendAsOwner(line: String, timeMs: Long, nowMs: Long) {
+        val known = entries ?: load().also { entries = it }
+        val all = known + SpoolEntry(timeMs, bytesOf(line))
+        val keep = kept(all, nowMs, maxBytes, maxAgeMs)
+        if (keep.size == all.size) appendLine(line) else rewrite(keep.toSet(), line, keepsNew = all.lastIndex in keep)
+        entries = keep.mapTo(ArrayList(keep.size)) { all[it] }
     }
 
     private fun load(): MutableList<SpoolEntry> {

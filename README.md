@@ -6,8 +6,8 @@ identity for any terminal app.
 
 It is a Kotlin rewrite of [Shizuku-API](https://github.com/RikkaApps/Shizuku-API). On the wire it is Shizuku: apps built
 against any upstream Shizuku-API from 11 on work with kirizuku's server, and this library works with upstream Shizuku
-servers from API 13 on. The source API is its own. The server runs as shell (uid 2000), never as root or
-system, and Sui is not supported.
+servers from API 13 on. The source API is its own. The server runs as shell (uid 2000) or as root, never
+as system, and Sui is not supported.
 
 ## Slices
 
