@@ -68,6 +68,15 @@ class SpoolTest {
     }
 
     @Test
+    fun aRecordCutShortDoesNotTakeTheNextOneWithIt() {
+        file.writeText(line(1) + "\n" + line(2).dropLast(1))
+        val spool = spool()
+        spool.append(line(3), 1_000, 1_000)
+        spool.append(line(4), 1_000, 1_000)
+        assertEquals(listOf(line(1), line(3), line(4)), file.readLines())
+    }
+
+    @Test
     fun aRecordTooBigForTheSpoolIsNotKeptAndDropsNothingElse() {
         val spool = spool(maxBytes = bytesOf(line(1)))
         spool.append(line(1), 1_000, 1_000)

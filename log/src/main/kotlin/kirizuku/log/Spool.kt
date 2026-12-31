@@ -3,6 +3,7 @@ package kirizuku.log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 
 /** Where the server keeps its records and how big they may grow; kirizuku reads them through the server. */
 public object Spool {
@@ -72,11 +73,18 @@ internal class SpoolFile(
         }
     }
 
-    private fun load(): MutableList<SpoolEntry> =
-        if (file.exists()) {
-            file.useLines { lines -> lines.mapTo(ArrayList()) { SpoolEntry(timeOf(it), bytesOf(it)) } }
-        } else {
-            ArrayList()
+    private fun load(): MutableList<SpoolEntry> {
+        if (!file.exists()) return ArrayList()
+        val entries = file.useLines { lines -> lines.mapTo(ArrayList()) { SpoolEntry(timeOf(it), bytesOf(it)) } }
+        // A write that was cut short: the next line would go on where it stopped.
+        if (entries.isNotEmpty() && !endsInNewline()) entries[entries.lastIndex] = entries.last().copy(timeMs = null)
+        return entries
+    }
+
+    private fun endsInNewline(): Boolean =
+        RandomAccessFile(file, "r").use {
+            it.seek(it.length() - 1)
+            it.read() == '\n'.code
         }
 
     private fun appendLine(line: String) {
