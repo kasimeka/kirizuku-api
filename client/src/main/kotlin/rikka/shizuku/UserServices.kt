@@ -31,6 +31,7 @@ public object UserServices {
     @JvmStatic
     public fun bind(options: UserServiceOptions, connection: ServiceConnection) {
         val remote = ServiceConnections.connect(options.id, connection)
+        remote.expectService()
         Shizuku.call { it.addUserService(remote, options.toBundle(Start)) }
     }
 
@@ -93,9 +94,17 @@ private class RemoteServiceConnection(
         data object Waiting : State
 
         /** The binder is held so that its death link stays: the link goes with the last reference to the binder. */
-        data class Connected(val service: IBinder, val death: IBinder.DeathRecipient) : State
+        data class Connected(val service: IBinder, val death: IBinder.DeathRecipient, val next: Next) : State
 
         data object Closed : State
+    }
+
+    /** What follows the service that is connected, once it dies. */
+    private enum class Next {
+        Nothing,
+
+        /** The app bound again since: the server connects this one, or another it starts in its place. */
+        AnotherService,
     }
 
     // Guarded by this; the app's connections are only called outside it, on the main thread.
@@ -110,6 +119,12 @@ private class RemoteServiceConnection(
         return true
     }
 
+    /** The app is about to bind: should the service that is connected be on its way out, another will come. */
+    @Synchronized
+    fun expectService() {
+        (state as? Connected)?.let { state = it.copy(next = AnotherService) }
+    }
+
     /** Stops passing anything on; the app's connections hear nothing more. */
     fun close() {
         val previous = synchronized(this) { state.also { closeLocked() } }
@@ -119,21 +134,34 @@ private class RemoteServiceConnection(
     override fun connected(service: IBinder?) {
         service ?: return
         val death = IBinder.DeathRecipient { onServiceDied(service) }
-        val (previous, notify) =
-            synchronized(this) {
-                val previous = state
-                if (previous == Closed) return
-                state = State.Connected(service, death)
-                previous to connections.toList()
-            }
-        (previous as? Connected)?.let { it.service.unlinkToDeath(it.death, 0) }
+        // Linked before it is published, so that whoever closes this has a link to take away.
         try {
             service.linkToDeath(death, 0)
         } catch (_: RemoteException) {
-            onServiceDied(service)
+            died()
             return
         }
-        deliver(null) { notify.forEach { it.onServiceConnected(component, service) } }
+        publish(service, death)
+    }
+
+    private fun publish(service: IBinder, death: IBinder.DeathRecipient) {
+        val (previous, notify) =
+            synchronized(this) {
+                val previous = state
+                if (previous != Closed) state = State.Connected(service, death, Nothing)
+                previous to connections.toList()
+            }
+        if (previous == Closed) {
+            service.unlinkToDeath(death, 0)
+            return
+        }
+        (previous as? Connected)?.let { it.service.unlinkToDeath(it.death, 0) }
+        // It died before it was published, when its death found nothing to disconnect.
+        if (service.isBinderAlive) {
+            deliver(null) { notify.forEach { it.onServiceConnected(component, service) } }
+        } else {
+            onServiceDied(service)
+        }
     }
 
     override fun died() = disconnect { true }
@@ -144,10 +172,13 @@ private class RemoteServiceConnection(
     private fun disconnect(applies: (State) -> Boolean) {
         val notify =
             synchronized(this) {
-                if (state == Closed || !applies(state)) return
-                connections.toList().also { closeLocked() }
+                val previous = state
+                if (previous == Closed || !applies(previous)) return
+                connections.toList().also {
+                    if ((previous as? Connected)?.next == AnotherService) state = Waiting else closeLocked()
+                }
             }
-        onClosed(this)
+        if (synchronized(this) { state == Closed }) onClosed(this)
         deliver(null) { notify.forEach { it.onServiceDisconnected(component) } }
     }
 
