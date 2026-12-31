@@ -13,6 +13,7 @@ import moe.shizuku.server.IShizukuServiceConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.UserServiceAttach
@@ -25,12 +26,13 @@ import rikka.shizuku.protocol.UserServiceStart
 /** The user services an app built for Shizuku 13.6 sees; the test app stands in for it, and no process is started. */
 class UserServiceRegistryTest {
     private val launches = LinkedBlockingQueue<UserServiceLaunch>()
+    private var command = "true"
     private val registry =
         UserServiceRegistry(
             object : UserServiceHost {
                 override fun startCommand(launch: UserServiceLaunch, appProcess: AppProcess): String {
                     launches += launch
-                    return "true"
+                    return command
                 }
 
                 override fun onRecordCreated(record: UserServiceRecord, packageInfo: PackageInfo) = Unit
@@ -115,7 +117,31 @@ class UserServiceRegistryTest {
         assertEquals(1, registry.remove(connection, removal, Process.myUid()))
     }
 
+    /** Its binder is the app's to keep, so an app that is held back would go on using it. */
+    @Test
+    fun aServiceThatIgnoresDestroyIsKilledWhenItsAppMayNoLongerHaveIt() {
+        command = "(sleep 60; true) &"
+        bind(Connection(), versionCode = 1)
+        val token = startedToken()
+        assertTrue(eventually { MarkedProcesses.pidsOf(token).isNotEmpty() })
+        attach(token)
+
+        assertEquals(1, registry.removeOwnedBy { it == Process.myUid() })
+        assertTrue(eventually { MarkedProcesses.pidsOf(token).isEmpty() })
+    }
+
+    private fun eventually(isSo: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (!isSo()) {
+            if (System.nanoTime() > deadline) return false
+            Thread.sleep(POLL_MILLIS)
+        }
+        return true
+    }
+
     private companion object {
+        const val POLL_MILLIS = 20L
+
         /** The test app: a registry gives a service only to the app that owns its package. */
         const val PACKAGE = "kirizuku.api.server.test"
         const val WAIT_SECONDS = 5L

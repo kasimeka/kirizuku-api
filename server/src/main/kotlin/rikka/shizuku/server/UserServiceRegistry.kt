@@ -17,6 +17,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kirizuku.log.Log
 import kirizuku.log.ServerEvent
+import kotlin.concurrent.thread
 import moe.shizuku.server.IShizukuServiceConnection
 import rikka.hidden.compat.PackageManagerApis
 import rikka.shizuku.protocol.ClientApi
@@ -213,11 +214,20 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         records.values.filter { it.uid == uid }.forEach(::removeIfUnbound)
     }
 
-    /** Removes the services of every app [mustGo] says may no longer have one; how many went. */
+    /**
+     * Removes the services of every app [mustGo] says may no longer have one; how many went. The app holds the
+     * service's own binder, so one that does not end when it is told to is killed.
+     */
     @Synchronized
     public fun removeOwnedBy(mustGo: (uid: Int) -> Boolean): Int {
         val gone = records.values.filter { mustGo(it.uid) }
         gone.forEach { removeLocked(it, TellDied) }
+        if (gone.isNotEmpty()) {
+            thread(name = "UserService end", isDaemon = true) {
+                Thread.sleep(CLEAN_UP_MILLIS)
+                gone.forEach { MarkedProcesses.kill(it.token) }
+            }
+        }
         return gone.size
     }
 
@@ -275,7 +285,7 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         val appProcess =
             if (options.use32BitAppProcess && Build.SUPPORTED_32_BIT_ABIS.isNotEmpty()) AppProcess.ThirtyTwoBit
             else AppProcess.Default
-        val command = host.startCommand(launch, appProcess)
+        val command = MarkedProcesses.marked(record.token, host.startCommand(launch, appProcess))
         Log.event(ServerEvent.UserServiceStarting(record.key.packageName))
         try {
             launcher.execute { start(record, command) }
@@ -402,6 +412,9 @@ public class UserServiceRegistry(private val host: UserServiceHost, private val 
         const val SHELL_POLL_MILLIS = 20L
         const val MAX_PENDING_STARTS = 32
         const val START_TIMEOUT_MILLIS = 30_000L
+
+        /** What a service has to clean up in once its app may no longer have it. */
+        const val CLEAN_UP_MILLIS = 1_000L
 
         // PackageManager.MATCH_UNINSTALLED_PACKAGES, which the hidden API's int flags overload takes.
         const val MATCH_UNINSTALLED_PACKAGES = 0x00002000L
