@@ -68,6 +68,8 @@ private constructor(
 
     public class CallDeniedUserBlocked(uid: Int) : ServerEvent(CALL_DENIED_USER_BLOCKED, uid = uid)
 
+    public class CallDeniedToServer(uid: Int) : ServerEvent(CALL_DENIED_TO_SERVER, uid = uid)
+
     public data object AccessPaused : ServerEvent(ACCESS_PAUSED)
 
     public data object AccessResumed : ServerEvent(ACCESS_RESUMED)
@@ -217,6 +219,7 @@ public enum class ServerWhat(public val text: String, public val failed: Boolean
     CALL_DENIED_NOT_OWNER("an app attached under a package that is not its own", failed = true),
     CALL_DENIED_PAUSED("an app called the server while app access was paused"),
     CALL_DENIED_USER_BLOCKED("an app in a user or profile that is not served called the server"),
+    CALL_DENIED_TO_SERVER("an app asked the server to forward a call to the server itself", failed = true),
     ACCESS_PAUSED("app access was paused"),
     ACCESS_RESUMED("app access was resumed"),
     USER_ACCESS_CHANGED("which users and profiles are served changed"),

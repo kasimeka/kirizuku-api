@@ -137,6 +137,7 @@ public class ShizukuServer(
         NotOwner("does not own the package it names", ServerEvent::CallDeniedNotOwner),
         Paused("is held back: app access is paused", ServerEvent::CallDeniedPaused),
         UserBlocked("runs in a user or profile that is not served", ServerEvent::CallDeniedUserBlocked),
+        ToServer("may not be forwarded to the server itself", ServerEvent::CallDeniedToServer),
     }
 
     private fun denied(func: String, uid: Int, pid: Int, why: Denial): SecurityException {
@@ -379,15 +380,30 @@ public class ShizukuServer(
                 true
             }
             else ->
-                kish.onTransact(code, data, reply, flags).also {
-                    if (it) stopIfRefusedSince(Binder.getCallingUid(), Binder.getCallingPid())
-                } || host.onTransact(code, data, reply, flags) || super.onTransact(code, data, reply, flags)
+                onKishTransact(code, data, reply, flags) ||
+                    host.onTransact(code, data, reply, flags) ||
+                    super.onTransact(code, data, reply, flags)
         }
+
+    private fun onKishTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        val caller = ClientId(Binder.getCallingUid(), Binder.getCallingPid())
+        val wasAttached = clients.find(caller.uid, caller.pid) != null
+        if (!kish.onTransact(code, data, reply, flags)) return false
+        stopIfRefusedSince(caller.uid, caller.pid)
+        // It died while its shell was being made, before there was one for its death to end.
+        if (wasAttached && clients.find(caller.uid, caller.pid) == null) kish.onClientDied(caller.uid, caller.pid)
+        return true
+    }
 
     /** Forwards a client's transaction to another binder, as the server. */
     private fun transactRemote(data: Parcel, reply: Parcel?, flags: Int) {
         enforceCallingPermission("transactRemote")
         val target = requireNotNull(data.readStrongBinder()) { "no target binder" }
+        // A binder of this process: the call would come from the server, which may do what only the manager may, and
+        // what it starts would be nobody's to stop.
+        if (target is Binder) {
+            throw denied("transactRemote", Binder.getCallingUid(), Binder.getCallingPid(), ToServer)
+        }
         val code = data.readInt()
         val client = clients.find(Binder.getCallingUid(), Binder.getCallingPid())
         // API 13 clients send their own flags, and the transaction to the server is synchronous; older ones send the

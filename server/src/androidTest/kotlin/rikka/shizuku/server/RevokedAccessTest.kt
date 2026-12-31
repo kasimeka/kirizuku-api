@@ -4,6 +4,7 @@ import android.content.pm.PackageInfo
 import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
 import android.os.Process
@@ -15,14 +16,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.Grant
+import rikka.shizuku.protocol.Protocol
+import rikka.shizuku.protocol.Transactions
 
-/** What another app, whose identity the calls below are made under, can still do as its access is taken back. */
+/** What another app, whose identity the calls below are made under, can do: with access, and as it is taken back. */
 class RevokedAccessTest {
     /** Stands in for the user, who may take the access back at any look at it. */
     private class Host : ServerHost {
         var onAccessRead: () -> Unit = {}
         var stored: Grant? = null
         var hasPlatformGrant = false
+        var exits = 0
 
         override val managerPackageName = "manager"
 
@@ -47,7 +51,9 @@ class RevokedAccessTest {
 
         override fun updateFlagsForUid(uid: Int, mask: Int, value: Int) = Unit
 
-        override fun exit() = Unit
+        override fun exit() {
+            exits++
+        }
 
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int) = false
     }
@@ -104,6 +110,24 @@ class RevokedAccessTest {
         }
     }
 
+    /** As an API 13 client's ShizukuBinderWrapper sends it. */
+    private fun forward(target: IBinder, code: Int) {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(Protocol.DESCRIPTOR)
+            data.writeStrongBinder(target)
+            data.writeInt(code)
+            data.writeInt(0)
+            data.writeInterfaceToken(Protocol.DESCRIPTOR)
+            assertTrue(server.transact(Transactions.TRANSACT_REMOTE, data, reply, 0))
+            reply.readException()
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
     private fun startsAndEnds(process: IRemoteProcess) = process.waitForTimeout(WAIT_SECONDS, "SECONDS")
 
     private fun startSleep() = server.newProcess(arrayOf("sleep", "60"), null, null)
@@ -137,6 +161,16 @@ class RevokedAccessTest {
 
         host.stored = Denied
         assertThrows(SecurityException::class.java) { asTheApp { server.uid } }
+    }
+
+    /** Forwarded, it would come from the server itself, which may do what only the manager may. */
+    @Test
+    fun aCallIsNotForwardedToTheServerItself() {
+        attach()
+        assertThrows(SecurityException::class.java) {
+            asTheApp { forward(server, IBinder.FIRST_CALL_TRANSACTION + 100) }
+        }
+        assertEquals(0, host.exits)
     }
 
     private companion object {
