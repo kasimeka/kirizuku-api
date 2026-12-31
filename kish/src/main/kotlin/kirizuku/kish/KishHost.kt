@@ -41,16 +41,25 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
         (state as? Running)?.terminal?.let { HostNative.setWindowSize(it.fd, size) }
     }
 
-    /** Kills the shell process when its owning client dies or replaces it; interactive sh ignores SIGTERM. */
+    /** Kills the shell when its owning client dies or replaces it; interactive sh ignores SIGTERM. */
     @Synchronized
     fun terminate() {
-        if (state !is Running) return
-        try {
-            Os.kill(pid, OsConstants.SIGKILL)
-        } catch (_: ErrnoException) {
-            // Already exited.
-        }
+        if (state is Running) kill()
     }
+
+    /** With what it started, which is in the group the shell leads; jobs of an interactive one have their own. */
+    private fun kill() {
+        // The group is not there until the forked child has made it.
+        if (!signalled(-pid)) signalled(pid)
+    }
+
+    private fun signalled(target: Int): Boolean =
+        try {
+            Os.kill(target, OsConstants.SIGKILL)
+            true
+        } catch (_: ErrnoException) {
+            false
+        }
 
     /** The exit code, once the shell exits within [timeoutMillis]. */
     fun awaitExit(timeoutMillis: Long): Int? =
@@ -62,15 +71,18 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
             null
         }
 
-    /** Waits for the shell to exit, then for its exit code to be read, until [forget] forgets it. */
-    private fun watch(forget: (KishHost) -> Unit) {
+    /**
+     * Waits for the shell to exit and for the client to be given the last of the [output], after which it asks for the
+     * exit code; then calls [ended].
+     */
+    private fun watch(output: Thread, ended: (KishHost) -> Unit) {
         val code =
             try {
                 HostNative.awaitExit(pid)
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "waiting for pid $pid", e)
                 exitCode.completeExceptionally(e)
-                forget(this)
+                ended(this)
                 return
             }
         synchronized(this) {
@@ -79,9 +91,8 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
         }
         HostNative.reap(pid)
         exitCode.complete(code)
-        // The client asks for the code once the shell's output ends; one that never asks is forgotten after this.
-        Thread.sleep(KEEP_EXITED_MILLIS)
-        forget(this)
+        output.join()
+        ended(this)
     }
 
     /** The client went away: its shell goes too, unless it exited already. */
@@ -89,25 +100,20 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
     private fun onClientGone() {
         if (state !is Running) return
         Log.w(TAG, "the client is gone; killing pid $pid")
-        try {
-            Os.kill(pid, OsConstants.SIGKILL)
-        } catch (e: ErrnoException) {
-            Log.w(TAG, "kill $pid", e)
-        }
+        kill()
     }
 
     companion object {
         private const val TAG = "KishHost"
         private const val NONE = -1
-        private const val KEEP_EXITED_MILLIS = 60_000L
 
-        /** Starts the shell; [forget] is called once it has exited and its exit code was kept long enough. */
+        /** Starts the shell; [ended], which may block, is called once it has exited and its output was passed on. */
         fun start(
             args: List<String>,
             setup: ShellSetup,
             ttys: Ttys,
             client: Streams,
-            forget: (KishHost) -> Unit,
+            ended: (KishHost) -> Unit,
         ): KishHost {
             val ends =
                 HostNative.spawn(
@@ -132,9 +138,9 @@ internal class KishHost private constructor(private val pid: Int, terminal: Parc
             }
             val stdin = ParcelFileDescriptor.AutoCloseInputStream(client.stdin)
             copy("kish stdin", stdin, ends[End.Stdin.ordinal].adoptOutput(), onSinkFailed = {})
-            copy("kish stdout", ends[End.Stdout.ordinal].adoptInput(), clientStdout, host::onClientGone)
+            val output = copy("kish stdout", ends[End.Stdout.ordinal].adoptInput(), clientStdout, host::onClientGone)
             clientStderr?.let { copy("kish stderr", ends[End.Stderr.ordinal].adoptInput(), it, onSinkFailed = {}) }
-            Thread({ host.watch(forget) }, "kish wait ${host.pid}").apply { isDaemon = true }.start()
+            Thread({ host.watch(output, ended) }, "kish wait ${host.pid}").apply { isDaemon = true }.start()
             return host
         }
 

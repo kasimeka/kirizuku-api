@@ -18,6 +18,19 @@ class KishProtocolTest {
     }
 
     @Test
+    fun withStdoutElsewhereNothingIsOnTheRemoteTerminal() {
+        for (mask in 0..7) {
+            val ttys = Ttys.of(mask.toByte())
+            assertEquals(if (ttys.stdout) ttys else Ttys.of(0), ttys.remote)
+        }
+    }
+
+    @Test
+    fun keysGoToTheRemoteTerminalAlsoWithStderrInAFile() {
+        assertEquals(listOf(3, 7), (0..7).filter { Ttys.of(it.toByte()).raw })
+    }
+
+    @Test
     fun adbAdaptsATerminalAppsEnvironment() {
         val setup = shellSetup(termux, termuxHome, adb)
         assertEquals(

@@ -23,13 +23,14 @@ public object Kish {
     private const val STDERR = 2
     private const val EXIT_CODE_UNKNOWN = -1
 
-    /** How long stderr may trail stdout once the shell's output has ended. */
-    private const val STDERR_DRAIN_MILLIS = 1_000L
+    /** How long stderr may stay silent once the shell's output has ended: what still holds it open may never end. */
+    private const val STDERR_SILENCE_MILLIS = 1_000L
 
     /** Runs the remote shell until it exits, and returns its exit code. Needs [KishLibrary.load] first. */
     @JvmStatic
     public fun run(args: Array<String>, server: IBinder): Int {
-        val ttys = Ttys(Os.isatty(FileDescriptor.`in`), Os.isatty(FileDescriptor.out), Os.isatty(FileDescriptor.err))
+        val ttys =
+            Ttys(Os.isatty(FileDescriptor.`in`), Os.isatty(FileDescriptor.out), Os.isatty(FileDescriptor.err)).remote
         val stdin = ParcelFileDescriptor.createPipe()
         val stdout = ParcelFileDescriptor.createPipe()
         val stderr = if (ttys.stderr) null else ParcelFileDescriptor.createPipe()
@@ -42,24 +43,19 @@ public object Kish {
             stderr?.get(1)?.close()
         }
 
-        val raw = ttys.all && TerminalNative.makeRaw(STDIN)
+        val raw = ttys.raw && TerminalNative.makeRaw(STDIN)
         try {
             copy(
                 "kish stdin",
                 FileInputStream(FileDescriptor.`in`),
                 ParcelFileDescriptor.AutoCloseOutputStream(stdin[1]),
             ) {}
-            val errors = stderr?.let {
-                copy(
-                    "kish stderr",
-                    ParcelFileDescriptor.AutoCloseInputStream(it[0]),
-                    FileOutputStream(FileDescriptor.err),
-                ) {}
-            }
+            val errors = stderr?.let { WatchedInput(ParcelFileDescriptor.AutoCloseInputStream(it[0])) }
+            val copying = errors?.let { copy("kish stderr", it, FileOutputStream(FileDescriptor.err)) {} }
             if (ttys.any) followWindowSize(server, terminalFd(ttys))
             // The shell's output ends when it exits.
             transfer(ParcelFileDescriptor.AutoCloseInputStream(stdout[0]), FileOutputStream(FileDescriptor.out)) {}
-            errors?.join(STDERR_DRAIN_MILLIS)
+            errors?.let { copying?.joinUntilSilent(it, STDERR_SILENCE_MILLIS) }
         } finally {
             if (raw) TerminalNative.restore(STDIN)
         }
@@ -102,11 +98,12 @@ public object Kish {
                 {
                     try {
                         while (true) {
-                            val size = TerminalNative.windowSize(fd)
-                            post(server, KishTransactions.SET_WINDOW_SIZE) { it.writeLong(size) }
+                            sendWindowSize(server, TerminalNative.windowSize(fd))
                             TerminalNative.awaitWindowChange()
                         }
                     } catch (e: RemoteException) {
+                        Log.w(TAG, "setWindowSize", e)
+                    } catch (e: SecurityException) {
                         Log.w(TAG, "setWindowSize", e)
                     } catch (e: IllegalStateException) {
                         Log.w(TAG, "awaitWindowChange", e)
@@ -116,6 +113,11 @@ public object Kish {
             )
             .apply { isDaemon = true }
             .start()
+    }
+
+    /** Not one way: the server knows whose shell it is by the caller's pid, which a one-way call does not carry. */
+    internal fun sendWindowSize(server: IBinder, size: Long) {
+        call(server, KishTransactions.SET_WINDOW_SIZE, write = { it.writeLong(size) }) {}
     }
 
     private inline fun <T> call(server: IBinder, code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): T {
@@ -129,17 +131,6 @@ public object Kish {
             return read(reply)
         } finally {
             reply.recycle()
-            data.recycle()
-        }
-    }
-
-    private inline fun post(server: IBinder, code: Int, write: (Parcel) -> Unit) {
-        val data = Parcel.obtain()
-        try {
-            data.writeInterfaceToken(Protocol.DESCRIPTOR)
-            write(data)
-            server.transact(code, data, null, IBinder.FLAG_ONEWAY)
-        } finally {
             data.recycle()
         }
     }

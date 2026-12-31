@@ -12,7 +12,13 @@ import rikka.shizuku.protocol.Protocol
  * The server's half of kish: one remote shell per client process, the one it created last, kept until its exit code is
  * read or a while after it exits. Each transaction is checked with [enforceCallingPermission] first.
  */
-public class KishService(private val enforceCallingPermission: (String) -> Unit) {
+public class KishService
+internal constructor(
+    private val keepExitedMillis: Long,
+    private val enforceCallingPermission: (String) -> Unit,
+) {
+    public constructor(enforceCallingPermission: (String) -> Unit) : this(KEEP_EXITED_MILLIS, enforceCallingPermission)
+
     private data class Owner(val uid: Int, val pid: Int)
 
     private val shells = ConcurrentHashMap<Owner, KishHost>()
@@ -76,7 +82,11 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
                     if (existing == null) {
                         check(shells.size < MAX_SHELLS) { "$MAX_SHELLS shells are running already" }
                     }
-                    val started = KishHost.start(bounded.args, setup, ttys, streams) { forget(owner, it) }
+                    val started =
+                        KishHost.start(bounded.args, setup, ttys, streams) {
+                            Thread.sleep(keepExitedMillis)
+                            forget(owner, it)
+                        }
                     shells.put(owner, started)
                 }
             prior?.terminate()
@@ -114,6 +124,9 @@ public class KishService(private val enforceCallingPermission: (String) -> Unit)
     }
 
     private companion object {
+        /** How long an exit code waits to be read; the client asks once the shell's output ends. */
+        const val KEEP_EXITED_MILLIS = 60_000L
+
         /** What upstream rish's server answers getExitCode with when it has no exit code. */
         const val NO_EXIT_CODE = -1
 
@@ -140,8 +153,9 @@ private data class BoundedShellArgs(
             return BoundedShellArgs(args, env, dir)
         }
 
-        private const val MAX_ARGS = 256
-        private const val MAX_ENV = 256
+        // As many as the native side takes; their size together is what binder bounds.
+        private const val MAX_ARGS = 4_096
+        private const val MAX_ENV = 4_096
         private const val MAX_DIR_CHARS = 4_096
         private const val MAX_TOTAL_CHARS = 128 * 1024
     }

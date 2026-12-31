@@ -1,5 +1,6 @@
 package kirizuku.kish
 
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -38,6 +39,35 @@ private fun OutputStream.writeAll(buffer: ByteArray, count: Int): Boolean =
     } catch (_: IOException) {
         false
     }
+
+/** [source], which knows whether its reader has passed on all there is. */
+internal class WatchedInput(source: InputStream) : FilterInputStream(source) {
+    @Volatile private var isReading = false
+
+    val isSilent: Boolean
+        get() =
+            try {
+                isReading && available() == 0
+            } catch (_: IOException) {
+                true
+            }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        isReading = true
+        try {
+            return super.read(buffer, offset, length)
+        } finally {
+            isReading = false
+        }
+    }
+}
+
+/** Waits for the copying of [source] to end, or for [silenceMillis] after which there is nothing left to copy. */
+internal fun Thread.joinUntilSilent(source: WatchedInput, silenceMillis: Long) {
+    do {
+        join(silenceMillis)
+    } while (isAlive && !source.isSilent)
+}
 
 /** [transfer] on a daemon thread of its own, which is returned. */
 public fun copy(name: String, source: InputStream, sink: OutputStream, onSinkFailed: () -> Unit): Thread =

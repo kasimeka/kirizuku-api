@@ -20,8 +20,16 @@ internal data class Ttys(val stdin: Boolean, val stdout: Boolean, val stderr: Bo
     val any: Boolean
         get() = stdin || stdout || stderr
 
-    val all: Boolean
-        get() = stdin && stdout && stderr
+    /**
+     * Those to tell the server of. With stdout elsewhere it is none: what the remote terminal shows comes back as
+     * stdout alone, so stderr on it would reach nobody, and stdin on it would never end.
+     */
+    val remote: Ttys
+        get() = if (stdout) this else Ttys(stdin = false, stdout = false, stderr = false)
+
+    /** Whether every key goes to the remote terminal, which then does what this one did with it. */
+    val raw: Boolean
+        get() = stdin && stdout
 
     fun toByte(): Byte = ((if (stdin) IN else 0) or (if (stdout) OUT else 0) or (if (stderr) ERR else 0)).toByte()
 
