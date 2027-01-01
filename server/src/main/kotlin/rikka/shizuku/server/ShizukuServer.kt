@@ -320,18 +320,18 @@ public class ShizukuServer(
     ) {
         if (!callerIsManager()) return
         val decision = PermissionDecision.parse(data ?: return)
-        val allowed = decision.grant == Allowed
         Log.event(decided(decision, requestUid))
+        var grant = decision.grant
 
         // For every process of the app that runs: one may ask on screen for another that works in the background.
         if (decision.duration == Permanent) {
             // First, so that a process that attaches meanwhile reads it.
             val packages = clients.ofUid(requestUid).map { it.packageName }
-            host.onPermanentDecision(requestUid, packages, decision.grant)
+            if (!host.onPermanentDecision(requestUid, packages, grant)) grant = Denied
         }
         clients.ofUid(requestUid).forEach { client ->
-            clients.setAllowed(client.id, allowed)
-            if (client.id.pid == requestPid) client.dispatchPermissionResult(requestCode, decision.grant)
+            clients.setAllowed(client.id, grant == Allowed)
+            if (client.id.pid == requestPid) client.dispatchPermissionResult(requestCode, grant)
         }
     }
 

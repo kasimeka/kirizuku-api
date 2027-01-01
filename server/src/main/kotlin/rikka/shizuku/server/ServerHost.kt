@@ -29,8 +29,11 @@ public interface ServerHost {
      */
     public fun showPermissionConfirmation(client: Client, requestCode: Int)
 
-    /** The user decided for every process of [uid] (its [packages] are the ones attached), to be kept. */
-    public fun onPermanentDecision(uid: Int, packages: List<String>, grant: Grant)
+    /**
+     * The user decided for every process of [uid] (its [packages] are the ones attached), to be kept. Returns whether
+     * it was: a yes that was not counts as a no.
+     */
+    public fun onPermanentDecision(uid: Int, packages: List<String>, grant: Grant): Boolean
 
     /** The manager reads [uid]'s [rikka.shizuku.protocol.PermissionFlags]. */
     public fun getFlagsForUid(uid: Int, mask: Int): Int

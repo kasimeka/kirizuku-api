@@ -45,7 +45,7 @@ class RevokedAccessTest {
 
         override fun showPermissionConfirmation(client: Client, requestCode: Int) = Unit
 
-        override fun onPermanentDecision(uid: Int, packages: List<String>, grant: Grant) = Unit
+        override fun onPermanentDecision(uid: Int, packages: List<String>, grant: Grant) = true
 
         override fun getFlagsForUid(uid: Int, mask: Int) = 0
 
