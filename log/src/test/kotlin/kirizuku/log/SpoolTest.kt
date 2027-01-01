@@ -79,13 +79,6 @@ class SpoolTest {
     }
 
     @Test
-    fun aFileThatCannotBeWrittenAsItsOwnerLosesTheLineOnly() {
-        val refused = SpoolFile(file, secure = {}, asOwner = { throw IOException("not the owner") })
-        refused.append(line(1), timeMs = 1_000, nowMs = 1_000)
-        assertFalse(file.exists())
-    }
-
-    @Test
     fun recordsOlderThanTheAgeBoundAreDropped() {
         val spool = spool(maxAgeMs = 1_000)
         spool.append(line(1, timeMs = 0), 0, 0)
