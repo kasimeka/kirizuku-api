@@ -80,7 +80,8 @@ impl Drop for Fd {
 }
 
 fn open(path: &CStr, flags: c_int) -> Result<Fd, Errno> {
-    let flags = flags | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+    // Every process of the shell's can put a pipe there, which would be waited for without O_NONBLOCK.
+    let flags = flags | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
     // SAFETY: `path` is a C string; the mode is read only with O_CREAT and is the owner's alone.
     let fd = unsafe { libc::open(path.as_ptr(), flags, 0o600) };
     if fd < 0 { Err(errno()) } else { Ok(Fd(fd)) }
