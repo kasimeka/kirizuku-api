@@ -53,9 +53,10 @@ class SpoolTest {
 
     @Test
     fun aFileThatItsOwnerCannotTouchIsLeft() {
+        file.writeText(line(1) + "\n")
         val spool = SpoolFile(file, secure = {}, asOwner = { throw IOException("root cannot act as the shell user") })
-        spool.append(line(1), 1_000, 1_000)
-        assertFalse(file.exists())
+        spool.append(line(2), 1_000, 1_000)
+        assertEquals(listOf(line(1)), file.readLines())
     }
 
     @Test
