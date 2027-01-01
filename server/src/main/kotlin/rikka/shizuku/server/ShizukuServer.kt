@@ -328,11 +328,16 @@ public class ShizukuServer(
             // First, so that a process that attaches meanwhile reads it.
             val packages = clients.ofUid(requestUid).map { it.packageName }
             if (!host.onPermanentDecision(requestUid, packages, grant)) grant = Denied
+        } else if (host.storedGrant(requestUid) == Allowed) {
+            // Allowed for good elsewhere while the question was open.
+            grant = Allowed
         }
         clients.ofUid(requestUid).forEach { client ->
             clients.setAllowed(client.id, grant == Allowed)
             if (client.id.pid == requestPid) client.dispatchPermissionResult(requestCode, grant)
         }
+        // What an earlier yes for once had started.
+        if (grant == Denied) stopWorkOf { it == requestUid }
     }
 
     // Asked by anyone but the manager, these answer nothing rather than throw, as upstream's server does.

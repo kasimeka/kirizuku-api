@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import rikka.shizuku.protocol.ClientApi
 import rikka.shizuku.protocol.Grant
+import rikka.shizuku.protocol.PermissionDecision
 import rikka.shizuku.protocol.Protocol
 import rikka.shizuku.protocol.Transactions
 
@@ -30,7 +31,7 @@ class RevokedAccessTest {
 
         override val managerPackageName = "manager"
 
-        override fun isManager(uid: Int) = false
+        override fun isManager(uid: Int) = uid == Process.myUid()
 
         override fun hasRuntimePermission(uid: Int, pid: Int) = hasPlatformGrant
 
@@ -154,6 +155,34 @@ class RevokedAccessTest {
         assertTrue(startsAndEnds(kept))
     }
 
+    private fun refuseOnce() =
+        server.dispatchPermissionConfirmationResult(
+            app.uid,
+            app.pid,
+            REQUEST_CODE,
+            PermissionDecision(Denied, OneTime).toBundle(),
+        )
+
+    @Test
+    fun aRefusalEndsWhatAnEarlierYesStarted() {
+        attach()
+        val kept = asTheApp { startSleep() }
+        refuseOnce()
+        assertTrue(startsAndEnds(kept))
+        assertThrows(SecurityException::class.java) { asTheApp { server.uid } }
+    }
+
+    @Test
+    fun aLateRefusalForOnceLeavesAnAppThatIsAllowedForGood() {
+        attach()
+        val kept = asTheApp { startSleep() }
+        host.stored = Allowed
+        refuseOnce()
+        assertTrue(kept.alive())
+        assertEquals(Process.myUid(), asTheApp { server.uid })
+        kept.destroy()
+    }
+
     @Test
     fun aDenialCountsMoreThanAPermissionThePlatformStillHolds() {
         host.hasPlatformGrant = true
@@ -175,6 +204,7 @@ class RevokedAccessTest {
 
     private companion object {
         const val PID = 4242
+        const val REQUEST_CODE = 7
         const val API_VERSION = 13
         const val WAIT_SECONDS = 5L
     }
