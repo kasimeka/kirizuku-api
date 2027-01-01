@@ -46,6 +46,8 @@ private constructor(
 
     public class UidObserverFailed(error: Throwable) : ServerEvent(UID_OBSERVER_FAILED, error = error)
 
+    public class PackageListenerFailed(error: Throwable) : ServerEvent(PACKAGE_LISTENER_FAILED, error = error)
+
     public class ClientAttached(app: String, uid: Int) : ServerEvent(CLIENT_ATTACHED, app = app, uid = uid)
 
     public class ClientDiedAttaching(app: String, uid: Int) : ServerEvent(CLIENT_DIED_ATTACHING, app = app, uid = uid)
@@ -209,6 +211,10 @@ public enum class ServerWhat(public val text: String, public val failed: Boolean
     CLIENTS_UNLISTED("the apps to hand the binder to could not be listed", failed = true),
     PROCESS_OBSERVER_FAILED("apps starting cannot be watched, so they get the binder only at the start", failed = true),
     UID_OBSERVER_FAILED("apps waking up cannot be watched, so they get the binder only at the start", failed = true),
+    PACKAGE_LISTENER_FAILED(
+        "Android's news of updated apps cannot be heard, so an update may be missed",
+        failed = true,
+    ),
     CLIENT_ATTACHED("an app attached"),
     CLIENT_DIED_ATTACHING("an app died while attaching"),
     CLIENT_BIND_FAILED("an app could not be told it attached", failed = true),
