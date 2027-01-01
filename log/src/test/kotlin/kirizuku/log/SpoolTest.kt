@@ -78,6 +78,20 @@ class SpoolTest {
         assertTrue("${file.name}.next" in secured)
     }
 
+    /** Opening a pipe waits for its other end, which whoever made it never opens. */
+    @Test(timeout = 10_000)
+    fun aPipeInThePlaceOfAFileHoldsNothingUp() {
+        val next = File(dir, "${file.name}.next")
+        for (pipe in listOf(file, next)) {
+            assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
+        }
+        spool().append(line(1), 1_000, 1_000)
+        assertTrue(file.delete())
+        file.writeText(line(1, timeMs = 0) + "\n")
+        spool(maxAgeMs = 1_000).append(line(2, timeMs = 2_000), 2_000, 2_000)
+        assertEquals(listOf(line(1, timeMs = 0)), file.readLines())
+    }
+
     @Test
     fun recordsOlderThanTheAgeBoundAreDropped() {
         val spool = spool(maxAgeMs = 1_000)

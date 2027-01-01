@@ -59,6 +59,7 @@ internal class SpoolFile(
     /** Runs what touches the file as its owner. */
     private val asOwner: (() -> Unit) -> Unit = { it() },
 ) {
+    private val next = File(file.parentFile, "${file.name}.next")
     private var entries: MutableList<SpoolEntry>? = null
 
     /** Fails quietly: logcat already has the record, and telling would be another write here. */
@@ -71,6 +72,8 @@ internal class SpoolFile(
     }
 
     private fun appendAsOwner(line: String, timeMs: Long, nowMs: Long) {
+        // Opening a pipe that another process of the owner's put there waits for its other end.
+        if (listOf(file, next).any { it.exists() && !it.isFile }) throw IOException("no place for the spool")
         val known = entries ?: load().also { entries = it }
         val all = known + SpoolEntry(timeMs, bytesOf(line))
         val keep = kept(all, nowMs, maxBytes, maxAgeMs)
@@ -99,7 +102,6 @@ internal class SpoolFile(
     }
 
     private fun rewrite(keep: Set<Int>, line: String, keepsNew: Boolean) {
-        val next = File(file.parentFile, "${file.name}.next")
         next.bufferedWriter().use { out ->
             if (file.exists()) {
                 file.useLines { lines ->
